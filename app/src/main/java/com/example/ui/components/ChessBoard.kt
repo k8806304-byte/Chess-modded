@@ -1,0 +1,1660 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.chess.AbilityCooldownState
+import com.example.chess.ArcaneSummonOption
+import com.example.chess.BoardCell
+import com.example.chess.GameMode
+import com.example.chess.MedievalMoveKind
+import com.example.chess.MultiMove
+import com.example.chess.MultiSnapshot
+import com.example.chess.MultiplayerChessEngine
+import com.example.chess.Piece
+import com.example.chess.PieceColor
+import com.example.chess.PieceMeta
+import com.example.chess.PieceType
+import com.example.chess.QueenSacrificeOption
+import com.example.studio.CustomAbility
+import com.example.studio.CustomPieceModel
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.BluePieceFill
+import com.example.ui.theme.BoardThemeOption
+import com.example.ui.theme.CheckCrimson
+import com.example.ui.theme.GreenPieceFill
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.RedPieceFill
+import com.example.ui.theme.SkyBluePieceFill
+import com.example.viewmodel.BoardViewMode
+import com.example.viewmodel.PendingTargeting
+import com.example.viewmodel.hasAbility
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun ChessBoard(
+  snapshot: MultiSnapshot,
+  selectedCell: BoardCell?,
+  legalMovesForSelection: List<MultiMove>,
+  boardTheme: BoardThemeOption,
+  viewMode: BoardViewMode,
+  isFaceToFaceRotated: Boolean,
+  abilityMenuCell: BoardCell?,
+  abilityMenuPage: AbilityMenuPage,
+  pendingTargeting: PendingTargeting?,
+  boardTag: String,
+  onCellTap: (BoardCell) -> Unit,
+  onPieceLongHold: (BoardCell) -> Unit,
+  onDragMoveCommit: (BoardCell, BoardCell) -> Unit,
+  onOpenSacrificeMenu: () -> Unit,
+  onOpenSummonMenu: () -> Unit,
+  onBackToMainMenu: () -> Unit,
+  onSelectSacrificeOption: (QueenSacrificeOption) -> Unit,
+  onSelectSummonOption: (ArcaneSummonOption) -> Unit,
+  onCastRecruit: () -> Unit,
+  onStartUpgrade: () -> Unit,
+  onCastBarricade: () -> Unit,
+  onStartEnforge: () -> Unit,
+  onCastDropoff: () -> Unit,
+  onStartBishopSwitch: () -> Unit,
+  onStartBishopSnipe: () -> Unit,
+  onCastBishopStraight: () -> Unit,
+  onStartRookFortitude: () -> Unit,
+  onStartRookHalf: () -> Unit,
+  onStartRookTeleport: () -> Unit,
+  onCastSplitChess: () -> Unit,
+  onCastBombardment: () -> Unit,
+  onCastKingRewrite: () -> Unit,
+  onCastClearance: () -> Unit,
+  onStartReplenish: () -> Unit,
+  onCastTrample: () -> Unit = {},
+  onStartRogueAnnihilate: () -> Unit = {},
+  onCastRogueTakeover: () -> Unit = {},
+  onStartRogueHurl: () -> Unit = {},
+  onDismissAbilityMenu: () -> Unit,
+  customModelsById: Map<String, CustomPieceModel> = emptyMap(),
+  ownedAbilitiesById: Map<String, CustomAbility> = emptyMap(),
+  universalAbilitiesFor: (PieceType) -> List<CustomAbility> = { emptyList() },
+  onCastCustomAbility: (CustomAbility) -> Unit = {},
+  isCustomizingBoard: Boolean = false,
+  customSelectedSlot: BoardCell? = null,
+  customDragHoverCell: BoardCell? = null,
+  customMirrorX: Boolean = false,
+  onBoardGridBoundsChanged: ((Rect) -> Unit)? = null,
+  onRemoveCustomSlot: (BoardCell) -> Unit = {},
+  onDismissCustomHotbar: () -> Unit = {},
+  isCarriageUnloadRange: Boolean = false,
+  carriageUnloadIndex: Int = 0,
+  onEndMedievalTurn: () -> Unit = {},
+  modifier: Modifier = Modifier,
+) {
+  if (snapshot.gameMode == GameMode.MEDIEVAL) {
+    MedievalRtsBoard(
+      snapshot = snapshot,
+      selectedCell = selectedCell,
+      legalMovesForSelection = legalMovesForSelection,
+      abilityMenuCell = abilityMenuCell,
+      abilityMenuPage = abilityMenuPage,
+      pendingTargeting = pendingTargeting,
+      boardTheme = boardTheme,
+      boardTag = boardTag,
+      isCarriageUnloadRange = isCarriageUnloadRange,
+      carriageUnloadIndex = carriageUnloadIndex,
+      customModelsById = customModelsById,
+      universalAbilitiesFor = universalAbilitiesFor,
+      onCellTap = onCellTap,
+      onPieceLongHold = onPieceLongHold,
+      onCastCustomAbility = onCastCustomAbility,
+      onDismissAbilityMenu = onDismissAbilityMenu,
+      onEndMedievalTurn = onEndMedievalTurn,
+      modifier = modifier,
+    )
+    return
+  }
+
+  val gridSize = snapshot.gridSizeRows
+  val legalMap = legalMovesForSelection.associateBy { it.to }
+  val checkedKings =
+    snapshot.inCheckColors.mapNotNull { MultiplayerChessEngine.findKing(snapshot.board, it) }.toSet()
+
+  val turnTargetAngle =
+    if (isCustomizingBoard) {
+      0f
+    } else {
+      when (snapshot.gameMode) {
+        GameMode.DUEL_2P,
+        GameMode.CUSTOM,
+        GameMode.CHECKERS -> if (snapshot.turn == PieceColor.BLACK) 180f else 0f
+        GameMode.DUEL_4P ->
+          when (snapshot.turn) {
+            PieceColor.BLUE -> 0f
+            PieceColor.GREEN -> 90f
+            PieceColor.RED -> 180f
+            PieceColor.SKY_BLUE -> 270f
+            else -> 0f
+          }
+        GameMode.DUEL_3P,
+        GameMode.MEDIEVAL -> 0f
+      }
+    }
+
+  val animatedTurnAngle by
+    animateFloatAsState(
+      targetValue = turnTargetAngle,
+      animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+      label = "squareTurnPieceRotation",
+    )
+
+  fun rotationForPieceColor(color: PieceColor): Float {
+    if (isCustomizingBoard) return 0f
+    return if (viewMode == BoardViewMode.TABLETOP) {
+      if (!isFaceToFaceRotated) 0f
+      else {
+        when (color) {
+          PieceColor.WHITE,
+          PieceColor.BLUE -> 0f
+          PieceColor.BLACK,
+          PieceColor.RED -> 180f
+          PieceColor.GREEN -> 90f
+          PieceColor.SKY_BLUE -> 270f
+        }
+      }
+    } else {
+      animatedTurnAngle
+    }
+  }
+
+  val borderColor by
+    animateColorAsState(
+      targetValue = if (!snapshot.isTerminal) AmberGold else boardTheme.borderColor,
+      animationSpec = tween(220),
+      label = "boardBorder",
+    )
+
+  val latestSnapshot by rememberUpdatedState(snapshot)
+  val latestPendingTargeting by rememberUpdatedState(pendingTargeting)
+  val latestAbilityMenuCell by rememberUpdatedState(abilityMenuCell)
+  val latestIsCustomizing by rememberUpdatedState(isCustomizingBoard)
+  val latestCustomModelsById by rememberUpdatedState(customModelsById)
+  val latestUniversalAbilitiesFor by rememberUpdatedState(universalAbilitiesFor)
+  val latestOnCellTap by rememberUpdatedState(onCellTap)
+  val latestOnPieceLongHold by rememberUpdatedState(onPieceLongHold)
+  val latestOnDragCommit by rememberUpdatedState(onDragMoveCommit)
+  val holdScope = rememberCoroutineScope()
+
+  var dragStartCell by remember { mutableStateOf<BoardCell?>(null) }
+  var dragPointerPx by remember { mutableStateOf<Offset?>(null) }
+  val takeoverSpinAnim = remember { Animatable(0f) }
+
+  LaunchedEffect(snapshot.lastRogueTakeoverVfx?.id) {
+    if (snapshot.lastRogueTakeoverVfx != null) {
+      takeoverSpinAnim.snapTo(0f)
+      takeoverSpinAnim.animateTo(360f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
+    }
+  }
+
+  BoxWithConstraints(
+    modifier = modifier.testTag(boardTag),
+    contentAlignment = Alignment.Center,
+  ) {
+    val boardSideDp = minOf(maxWidth, maxHeight)
+    val innerSideDp = (boardSideDp - 8.dp).coerceAtLeast(80.dp)
+    val squareSideDp = innerSideDp / gridSize.toFloat()
+    val density = LocalDensity.current
+    val innerSidePx = with(density) { innerSideDp.toPx() }
+    val squareSidePx = innerSidePx / gridSize.toFloat()
+
+    Box(
+      modifier =
+        Modifier.size(boardSideDp)
+          .graphicsLayer {
+            val spin = takeoverSpinAnim.value
+            if (spin > 0f && spin < 360f) {
+              rotationZ = spin
+            }
+          }
+          .shadow(elevation = 8.dp, shape = RoundedCornerShape(10.dp))
+          .clip(RoundedCornerShape(10.dp))
+          .background(boardTheme.borderColor)
+          .then(
+            if (snapshot.gameMode == GameMode.DUEL_4P) {
+              Modifier.drawBehind {
+                val stroke = 4.dp.toPx()
+                drawLine(RedPieceFill, Offset(0f, stroke / 2), Offset(size.width, stroke / 2), stroke)
+                drawLine(
+                  BluePieceFill,
+                  Offset(0f, size.height - stroke / 2),
+                  Offset(size.width, size.height - stroke / 2),
+                  stroke,
+                )
+                drawLine(GreenPieceFill, Offset(stroke / 2, 0f), Offset(stroke / 2, size.height), stroke)
+                drawLine(
+                  SkyBluePieceFill,
+                  Offset(size.width - stroke / 2, 0f),
+                  Offset(size.width - stroke / 2, size.height),
+                  stroke,
+                )
+              }
+            } else {
+              Modifier.border(width = 2.dp, color = borderColor, shape = RoundedCornerShape(10.dp))
+            }
+          )
+          .padding(4.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(innerSideDp)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .clip(RoundedCornerShape(6.dp))
+            .onGloballyPositioned { onBoardGridBoundsChanged?.invoke(it.boundsInRoot()) }
+            .pointerInput(innerSidePx, gridSize) {
+              val touchSlop = viewConfiguration.touchSlop
+              awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val startPos = down.position
+
+                fun posToCell(pos: Offset): BoardCell? {
+                  val c = (pos.x / squareSidePx).toInt()
+                  val r = (pos.y / squareSidePx).toInt()
+                  return if (r in 0 until gridSize && c in 0 until gridSize) BoardCell(r, c) else null
+                }
+
+                val startCell = posToCell(startPos) ?: return@awaitEachGesture
+                val startPiece =
+                  latestSnapshot.board.getOrNull(startCell.row)?.getOrNull(startCell.col)
+                val startFrozen = (latestSnapshot.cellMeta[startCell]?.frozenTurns ?: 0) > 0
+                val targetingActive = latestPendingTargeting != null
+                val menuOpen = latestAbilityMenuCell != null
+                val customizing = latestIsCustomizing
+                val canDrag =
+                  !customizing &&
+                    !targetingActive &&
+                    !menuOpen &&
+                    !latestSnapshot.isTerminal &&
+                    !startFrozen &&
+                    startPiece != null &&
+                    startPiece.color == latestSnapshot.turn &&
+                    startPiece.type != PieceType.BARRICADE &&
+                    startPiece.type != PieceType.WALL &&
+                    startPiece.type != PieceType.GATE
+                val canHoldForAbility =
+                  !customizing &&
+                    !targetingActive &&
+                    !menuOpen &&
+                    !latestSnapshot.isTerminal &&
+                    !startFrozen &&
+                    startPiece != null &&
+                    startPiece.color == latestSnapshot.turn &&
+                    startPiece.hasAbility(
+                      latestSnapshot.arcaneMode,
+                      latestCustomModelsById,
+                      latestUniversalAbilitiesFor(startPiece.type),
+                    )
+
+                var dragging = false
+                var longHoldTriggered = false
+
+                val holdJob =
+                  if (canHoldForAbility) {
+                    holdScope.launch {
+                      delay(1000L)
+                      if (!dragging) {
+                        longHoldTriggered = true
+                        dragStartCell = null
+                        dragPointerPx = null
+                        latestOnPieceLongHold(startCell)
+                      }
+                    }
+                  } else null
+
+                try {
+                  while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                    if (!change.pressed) {
+                      holdJob?.cancel()
+                      if (longHoldTriggered) {
+                        change.consume()
+                      } else if (dragging) {
+                        val dropCell = posToCell(change.position)
+                        dragStartCell = null
+                        dragPointerPx = null
+                        if (dropCell != null && dropCell != startCell) {
+                          latestOnDragCommit(startCell, dropCell)
+                        }
+                      } else if (!change.isConsumed) {
+                        latestOnCellTap(startCell)
+                      }
+                      break
+                    }
+
+                    val dist = hypot(change.position.x - startPos.x, change.position.y - startPos.y)
+                    if (!longHoldTriggered && dist > touchSlop) {
+                      holdJob?.cancel()
+                      if (!dragging && canDrag) {
+                        dragging = true
+                        dragStartCell = startCell
+                        dragPointerPx = change.position
+                        latestOnCellTap(startCell)
+                      }
+                    }
+
+                    if (dragging && !longHoldTriggered) {
+                      change.consume()
+                      dragPointerPx = change.position
+                    }
+                  }
+                } finally {
+                  holdJob?.cancel()
+                }
+              }
+            }
+      ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+          for (r in 0 until gridSize) {
+            Row(modifier = Modifier.weight(1f)) {
+              for (c in 0 until gridSize) {
+                val cell = BoardCell(r, c)
+                val piece: Piece? = snapshot.board[r][c]
+                val meta = snapshot.cellMeta[cell]
+                val isLight = (r + c) % 2 == 0
+                val baseColor = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
+                val labelColor = if (isLight) boardTheme.darkSquare else boardTheme.lightSquare
+
+                val isSelected = selectedCell == cell
+                val isCustomSlotSelected = isCustomizingBoard && customSelectedSlot == cell
+                val mirroredHoverCell =
+                  if (isCustomizingBoard && customDragHoverCell != null && customMirrorX) {
+                    BoardCell(customDragHoverCell.row, 7 - customDragHoverCell.col)
+                  } else null
+                val isDragHoverTarget =
+                  isCustomizingBoard && (customDragHoverCell == cell || mirroredHoverCell == cell)
+                val isLastMove = snapshot.lastMoveFrom == cell || snapshot.lastMoveTo == cell
+                val legalMove = legalMap[cell]
+                val isCheckedKing = cell in checkedKings
+                val isFrozenCell = (meta?.frozenTurns ?: 0) > 0
+                val isDragOrigin = dragStartCell == cell
+                val isTargetCandidate = pendingTargeting?.candidateCells?.contains(cell) == true
+                val isTargetChosen = pendingTargeting?.chosenCells?.contains(cell) == true
+
+                Box(
+                  modifier =
+                    Modifier.weight(1f)
+                      .fillMaxSize()
+                      .background(baseColor)
+                      .then(
+                        if (isLastMove) Modifier.background(boardTheme.lastMoveTint)
+                        else Modifier
+                      )
+                      .then(
+                        if (isSelected) Modifier.background(boardTheme.selectedTint)
+                        else Modifier
+                      )
+                      .then(
+                        if (isFrozenCell) {
+                          Modifier.background(Color(0xFF06B6D4).copy(alpha = 0.24f))
+                            .border(width = 1.6.dp, color = Color(0xFF67E8F9))
+                        } else Modifier
+                      )
+                      .then(
+                        if (isCustomSlotSelected) {
+                          Modifier.background(AmberGold.copy(alpha = 0.36f))
+                            .border(width = 2.dp, color = AmberGold)
+                        } else if (isDragHoverTarget) {
+                          val previewColor = MultiplayerChessEngine.autoColorForCustomRow(r)
+                          val tint =
+                            if (previewColor == PieceColor.BLACK) Color(0xFF38BDF8) else AmberGold
+                          Modifier.background(tint.copy(alpha = 0.34f))
+                            .border(width = 2.dp, color = tint)
+                        } else Modifier
+                      )
+                      .then(
+                        if (isTargetCandidate) {
+                          Modifier.background(AmberGold.copy(alpha = if (isTargetChosen) 0.44f else 0.20f))
+                            .border(
+                              width = if (isTargetChosen) 2.dp else 1.2.dp,
+                              color = if (isTargetChosen) Color(0xFF34D399) else AmberGold,
+                            )
+                        } else Modifier
+                      )
+                      .then(
+                        if (isCheckedKing) {
+                          Modifier.background(
+                            Brush.radialGradient(
+                              colors = listOf(CheckCrimson.copy(alpha = 0.85f), Color.Transparent)
+                            )
+                          )
+                        } else {
+                          Modifier
+                        }
+                      ),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  if (snapshot.gameMode.showsRankFileLabels) {
+                    if (c == 0) {
+                      Text(
+                        text = "${8 - r}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (squareSideDp.value * 0.21f).coerceIn(7f, 11f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = labelColor.copy(alpha = 0.85f),
+                        modifier = Modifier.align(Alignment.TopStart).padding(2.dp),
+                      )
+                    }
+                    if (r == 7) {
+                      Text(
+                        text = "${'a' + c}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (squareSideDp.value * 0.21f).coerceIn(7f, 11f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = labelColor.copy(alpha = 0.85f),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp),
+                      )
+                    }
+                  }
+
+                  if (piece != null) {
+                    ChessPieceGraphic(
+                      piece = piece,
+                      alpha = if (isDragOrigin) 0.22f else 1f,
+                      customModelsById = customModelsById,
+                      modifier =
+                        Modifier.fillMaxSize(0.86f).graphicsLayer {
+                          rotationZ = rotationForPieceColor(piece.color)
+                        },
+                    )
+                  }
+
+                  if (piece != null && meta?.secondLife == true) {
+                    val badgeSize = (squareSideDp * 0.28f).coerceIn(10.dp, 16.dp)
+                    Canvas(
+                      modifier =
+                        Modifier.align(Alignment.TopEnd)
+                          .padding(1.5.dp)
+                          .size(badgeSize)
+                    ) {
+                      drawSecondLifeMarker(
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.minDimension * 0.46f,
+                      )
+                    }
+                  }
+
+                  if (piece != null && meta?.isRewritten == true) {
+                    val badgeSize = (squareSideDp * 0.28f).coerceIn(10.dp, 16.dp)
+                    Canvas(
+                      modifier =
+                        Modifier.align(Alignment.BottomStart)
+                          .padding(1.5.dp)
+                          .size(badgeSize)
+                    ) {
+                      drawRewrittenMarker(
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.minDimension * 0.46f,
+                      )
+                    }
+                  }
+
+                  if (legalMove != null) {
+                    if (legalMove.capturedPiece != null) {
+                      Box(
+                        modifier =
+                          Modifier.fillMaxSize(0.88f)
+                            .border(
+                              width = (squareSideDp * 0.09f).coerceAtLeast(2.dp),
+                              color = Color(0x661C1917),
+                              shape = CircleShape,
+                            )
+                      )
+                    } else {
+                      Box(
+                        modifier =
+                          Modifier.size(squareSideDp * 0.30f)
+                            .clip(CircleShape)
+                            .background(Color(0x551C1917))
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Floating Drag Piece
+        val draggingFrom = dragStartCell
+        val curPtr = dragPointerPx
+        if (draggingFrom != null && curPtr != null) {
+          val piece = snapshot.board.getOrNull(draggingFrom.row)?.getOrNull(draggingFrom.col)
+          if (piece != null) {
+            val floatingPx = squareSidePx * 1.16f
+            val ox = (curPtr.x - floatingPx / 2f).roundToInt()
+            val oy = (curPtr.y - floatingPx / 2f).roundToInt()
+            Box(
+              modifier =
+                Modifier.offset { IntOffset(ox, oy) }
+                  .size(squareSideDp * 1.16f)
+                  .graphicsLayer { rotationZ = rotationForPieceColor(piece.color) },
+              contentAlignment = Alignment.Center,
+            ) {
+              ChessPieceGraphic(piece = piece, alpha = 0.96f, customModelsById = customModelsById)
+            }
+          }
+        }
+
+        // Custom Setup Center Auto-Recolor Seam (between rows 3 & 4 / ranks 5 & 4)
+        if (isCustomizingBoard) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val seamY = 4f * squareSidePx
+            val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+            drawLine(
+              color = Color.Black.copy(alpha = 0.65f),
+              start = Offset(0f, seamY),
+              end = Offset(size.width, seamY),
+              strokeWidth = 3.6f,
+            )
+            drawLine(
+              color = AmberGold.copy(alpha = 0.92f),
+              start = Offset(0f, seamY),
+              end = Offset(size.width, seamY),
+              strokeWidth = 1.8f,
+              pathEffect = dash,
+            )
+          }
+        }
+
+        // Non-blocking Arcane VFX & Hazard Overlay
+        ArcaneVfxOverlay(
+          arcaneMode = snapshot.arcaneMode,
+          splitHazard = snapshot.splitHazard,
+          halfBarrierCols = snapshot.halfBarrierCols,
+          pendingBombardments = snapshot.pendingBombardments,
+          lastSplitVfx = snapshot.lastSplitVfx,
+          lastFireballVfx = snapshot.lastFireballVfx,
+          lastClearanceVfx = snapshot.lastClearanceVfx,
+          lastSnipeVfx = snapshot.lastSnipeVfx,
+          lastRailgunVfx = snapshot.lastRailgunVfx,
+          lastTrampleVfx = snapshot.lastTrampleVfx,
+          lastCustomSkillVfx = snapshot.lastCustomSkillVfx,
+          lastRogueAnnihilateVfx = snapshot.lastRogueAnnihilateVfx,
+          lastRogueHurlVfx = snapshot.lastRogueHurlVfx,
+          activeTurnColor = snapshot.turn,
+          rowBoundsY = { row -> (row * squareSidePx) to ((row + 1) * squareSidePx) },
+          halfSeamSegmentForCol = { col ->
+            val seamRow = if (snapshot.gameMode.isEightByEight) 4 else 6
+            val seamY = seamRow * squareSidePx
+            Offset(col * squareSidePx, seamY) to Offset((col + 1) * squareSidePx, seamY)
+          },
+          centerForCell = { cell ->
+            Offset((cell.col + 0.5f) * squareSidePx, (cell.row + 0.5f) * squareSidePx)
+          },
+          cellRadiusPx = squareSidePx * 0.45f,
+        )
+      }
+
+      // Sibling Overlay Box for Custom Slot Mini Hotbar ("Remove")
+      if (isCustomizingBoard && customSelectedSlot != null) {
+        val slotPiece = snapshot.board.getOrNull(customSelectedSlot.row)?.getOrNull(customSelectedSlot.col)
+        if (slotPiece != null) {
+          Box(modifier = Modifier.size(innerSideDp)) {
+            CustomSlotMiniHotbarOverlay(
+              slot = customSelectedSlot,
+              piece = slotPiece,
+              customModelsById = customModelsById,
+              squareSidePx = squareSidePx,
+              boardWidthPx = innerSidePx,
+              boardHeightPx = innerSidePx,
+              onRemove = { onRemoveCustomSlot(customSelectedSlot) },
+              onDismiss = onDismissCustomHotbar,
+            )
+          }
+        }
+      }
+
+      // Sibling Overlay Box outside board pointerInput so radial menu taps never collide with board taps
+      if (abilityMenuCell != null) {
+        val menuPiece = snapshot.board.getOrNull(abilityMenuCell.row)?.getOrNull(abilityMenuCell.col)
+        val resolvedUniversalAbilities =
+          if (menuPiece != null) universalAbilitiesFor(menuPiece.type) else emptyList()
+        if (menuPiece != null && menuPiece.hasAbility(snapshot.arcaneMode, customModelsById, resolvedUniversalAbilities)) {
+          val anchorX = (abilityMenuCell.col + 0.5f) * squareSidePx
+          val anchorY = (abilityMenuCell.row + 0.5f) * squareSidePx
+          val pieceMeta = snapshot.cellMeta[abilityMenuCell] ?: PieceMeta()
+          val cd = pieceMeta.cooldowns
+          val kills = snapshot.killsByColor[snapshot.turn] ?: 0
+          val universalCap = maxOf(snapshot.maxAbilitiesPerTurn, 2 + snapshot.bonusAbilitiesThisTurn)
+          val universalUsedThisTurn = snapshot.abilitiesUsedThisTurn >= universalCap
+          val resolvedCustomAbilities =
+            if (menuPiece.type == PieceType.CUSTOM) {
+              val model = menuPiece.customModelId?.let { customModelsById[it] }
+              model?.assignedAbilityIds?.mapNotNull { ownedAbilitiesById[it] }?.take(3).orEmpty()
+            } else {
+              emptyList()
+            }
+
+          Box(modifier = Modifier.size(innerSideDp)) {
+            PieceAbilityRadialMenuOverlay(
+              arcaneMode = snapshot.arcaneMode,
+              pieceType = menuPiece.type,
+              pieceMeta = pieceMeta,
+              anchorPxX = anchorX,
+              anchorPxY = anchorY,
+              boardWidthPx = innerSidePx,
+              boardHeightPx = innerSidePx,
+              page = abilityMenuPage,
+              cooldowns = cd,
+              playerKills = kills,
+              canSacrificeKnight =
+                MultiplayerChessEngine.canUseQueenSacrifice(snapshot, QueenSacrificeOption.KNIGHT),
+              canSacrificeRook =
+                MultiplayerChessEngine.canUseQueenSacrifice(snapshot, QueenSacrificeOption.ROOK),
+              canSacrificeBishop =
+                MultiplayerChessEngine.canUseQueenSacrifice(snapshot, QueenSacrificeOption.BISHOP),
+              canRecruit = MultiplayerChessEngine.canUseQueenRecruit(snapshot, abilityMenuCell),
+              canUpgrade = MultiplayerChessEngine.canUseQueenUpgrade(snapshot, abilityMenuCell),
+              canBarricade = MultiplayerChessEngine.canUseRookBarricade(snapshot, abilityMenuCell),
+              canEnforge = MultiplayerChessEngine.canUseEnforge(snapshot, abilityMenuCell),
+              canDropoff = MultiplayerChessEngine.canUseHorseDropoff(snapshot, abilityMenuCell),
+              canBishopSwitch = MultiplayerChessEngine.canUseBishopSwitch(snapshot, abilityMenuCell),
+              canBishopSnipe = MultiplayerChessEngine.canUseBishopSnipe(snapshot, abilityMenuCell),
+              canBishopStraight = MultiplayerChessEngine.canUseBishopStraight(snapshot, abilityMenuCell),
+              canRookFortitude = MultiplayerChessEngine.canUseRookFortitude(snapshot, abilityMenuCell),
+              canRookHalf = MultiplayerChessEngine.canUseRookHalf(snapshot, abilityMenuCell),
+              canRookTeleport = MultiplayerChessEngine.canUseRookTeleport(snapshot, abilityMenuCell),
+              canSplitChess = MultiplayerChessEngine.canUseSplitChess(snapshot, abilityMenuCell),
+              canBombardment = MultiplayerChessEngine.canUseBombardment(snapshot, abilityMenuCell),
+              canKingRewrite = MultiplayerChessEngine.canUseKingRewrite(snapshot, abilityMenuCell),
+              canClearance = MultiplayerChessEngine.canUseQueenClearance(snapshot, abilityMenuCell),
+              canSummonPawn =
+                MultiplayerChessEngine.canUseQueenSummon(
+                  snapshot,
+                  abilityMenuCell,
+                  ArcaneSummonOption.PAWN,
+                ),
+              canSummonRook =
+                MultiplayerChessEngine.canUseQueenSummon(
+                  snapshot,
+                  abilityMenuCell,
+                  ArcaneSummonOption.ROOK,
+                ),
+              canSummonBishop =
+                MultiplayerChessEngine.canUseQueenSummon(
+                  snapshot,
+                  abilityMenuCell,
+                  ArcaneSummonOption.BISHOP,
+                ),
+              canSummonKnight =
+                MultiplayerChessEngine.canUseQueenSummon(
+                  snapshot,
+                  abilityMenuCell,
+                  ArcaneSummonOption.KNIGHT,
+                ),
+              canReplenish =
+                MultiplayerChessEngine.canUseQueenReplenish(
+                  snapshot,
+                  abilityMenuCell,
+                  customModelsById,
+                ),
+              canTrample = MultiplayerChessEngine.canUseKnightTrample(snapshot, abilityMenuCell),
+              isRogueKing = snapshot.turn in snapshot.rogueColors,
+              canRogueAnnihilate =
+                MultiplayerChessEngine.rogueAnnihilateTargets(snapshot, abilityMenuCell).isNotEmpty(),
+              canRogueTakeover =
+                MultiplayerChessEngine.canUseRogueTakeover(snapshot, abilityMenuCell),
+              canRogueHurl =
+                MultiplayerChessEngine.rogueHurlTargets(snapshot, abilityMenuCell).isNotEmpty(),
+              abilityUsedThisTurn = snapshot.abilityUsedThisTurn,
+              summonedThisTurn = snapshot.summonedThisTurn,
+              rotationDeg = turnTargetAngle,
+              onOpenSacrificeMenu = onOpenSacrificeMenu,
+              onOpenSummonMenu = onOpenSummonMenu,
+              onBackToMain = onBackToMainMenu,
+              onSelectSacrificeOption = onSelectSacrificeOption,
+              onSelectSummonOption = onSelectSummonOption,
+              onCastRecruit = onCastRecruit,
+              onStartUpgrade = onStartUpgrade,
+              onCastBarricade = onCastBarricade,
+              onStartEnforge = onStartEnforge,
+              onCastDropoff = onCastDropoff,
+              onStartBishopSwitch = onStartBishopSwitch,
+              onStartBishopSnipe = onStartBishopSnipe,
+              onCastBishopStraight = onCastBishopStraight,
+              onStartRookFortitude = onStartRookFortitude,
+              onStartRookHalf = onStartRookHalf,
+              onStartRookTeleport = onStartRookTeleport,
+              onCastSplitChess = onCastSplitChess,
+              onCastBombardment = onCastBombardment,
+              onCastKingRewrite = onCastKingRewrite,
+              onCastClearance = onCastClearance,
+              onStartReplenish = onStartReplenish,
+              onCastTrample = onCastTrample,
+              onStartRogueAnnihilate = onStartRogueAnnihilate,
+              onCastRogueTakeover = onCastRogueTakeover,
+              onStartRogueHurl = onStartRogueHurl,
+              customPieceAbilities = resolvedCustomAbilities,
+              universalCodedAbilities = resolvedUniversalAbilities,
+              universalAbilityUsedThisTurn = universalUsedThisTurn,
+              onCastCustomAbility = onCastCustomAbility,
+              onDismiss = onDismissAbilityMenu,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CustomSlotMiniHotbarOverlay(
+  slot: BoardCell,
+  piece: Piece,
+  customModelsById: Map<String, CustomPieceModel>,
+  squareSidePx: Float,
+  boardWidthPx: Float,
+  boardHeightPx: Float,
+  onRemove: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val density = LocalDensity.current
+  val pillWidthDp = 112.dp
+  val pillHeightDp = 40.dp
+  val pillWidthPx = with(density) { pillWidthDp.toPx() }
+  val pillHeightPx = with(density) { pillHeightDp.toPx() }
+  val slotCenterX = (slot.col + 0.5f) * squareSidePx
+  val aboveY = slot.row * squareSidePx - pillHeightPx - with(density) { 6.dp.toPx() }
+  val belowY = (slot.row + 1) * squareSidePx + with(density) { 6.dp.toPx() }
+  val rawY = if (aboveY >= 4f) aboveY else belowY
+  val clampedX = (slotCenterX - pillWidthPx / 2f).coerceIn(4f, (boardWidthPx - pillWidthPx - 4f).coerceAtLeast(4f))
+  val clampedY = rawY.coerceIn(4f, (boardHeightPx - pillHeightPx - 4f).coerceAtLeast(4f))
+  val pieceLabel =
+    if (piece.type == PieceType.CUSTOM) {
+      piece.customModelId?.let { customModelsById[it]?.name } ?: "Custom"
+    } else {
+      piece.type.name.lowercase().replaceFirstChar { it.uppercase() }
+    }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onDismiss,
+          )
+          .testTag("custom_hotbar_scrim")
+    )
+
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color = Color(0xEE181412),
+      shadowElevation = 8.dp,
+      modifier =
+        Modifier.offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
+          .size(width = pillWidthDp, height = pillHeightDp)
+          .border(1.dp, AmberGold.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
+          .clickable(onClick = onRemove)
+          .testTag("custom_hotbar_remove"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Delete,
+          contentDescription = "Remove $pieceLabel",
+          tint = CheckCrimson,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+          text = "Remove",
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          maxLines = 1,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MedievalRtsBoard(
+  snapshot: MultiSnapshot,
+  selectedCell: BoardCell?,
+  legalMovesForSelection: List<MultiMove>,
+  abilityMenuCell: BoardCell?,
+  abilityMenuPage: AbilityMenuPage,
+  pendingTargeting: PendingTargeting?,
+  boardTheme: BoardThemeOption,
+  boardTag: String,
+  isCarriageUnloadRange: Boolean,
+  carriageUnloadIndex: Int,
+  customModelsById: Map<String, CustomPieceModel>,
+  universalAbilitiesFor: (PieceType) -> List<CustomAbility>,
+  onCellTap: (BoardCell) -> Unit,
+  onPieceLongHold: (BoardCell) -> Unit,
+  onCastCustomAbility: (CustomAbility) -> Unit,
+  onDismissAbilityMenu: () -> Unit,
+  onEndMedievalTurn: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val rows = snapshot.gridSizeRows
+  val cols = snapshot.gridCols
+  val legalMap = legalMovesForSelection.associateBy { it.to }
+  val recruitTargeting = pendingTargeting as? PendingTargeting.MedievalRecruitCell
+  val allDropoffCells = remember(snapshot.resourceDropoffs) {
+    snapshot.resourceDropoffs.values.flatten().toSet()
+  }
+
+  var zoom by remember { mutableFloatStateOf(1.9f) }
+  var pan by remember { mutableStateOf(Offset(0f, -260f)) }
+  var camMaxPanY by remember { mutableFloatStateOf(320f) }
+  var lastAutoCamTurn by remember { mutableStateOf<PieceColor?>(null) }
+
+  val latestZoom by rememberUpdatedState(zoom)
+  val latestPan by rememberUpdatedState(pan)
+  val latestSnapshot by rememberUpdatedState(snapshot)
+  val latestPendingTargeting by rememberUpdatedState(pendingTargeting)
+  val latestAbilityMenuCell by rememberUpdatedState(abilityMenuCell)
+  val latestCustomModelsById by rememberUpdatedState(customModelsById)
+  val latestUniversalAbilitiesFor by rememberUpdatedState(universalAbilitiesFor)
+  val latestOnCellTap by rememberUpdatedState(onCellTap)
+  val latestOnPieceLongHold by rememberUpdatedState(onPieceLongHold)
+  val holdScope = rememberCoroutineScope()
+
+  Column(
+    modifier = modifier.fillMaxSize().testTag(boardTag),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    // Compact RTS Tactical Camera & Turn Movement Bar (4 moves per turn)
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+      modifier =
+        Modifier.fillMaxWidth()
+          .border(1.dp, AmberGold.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Moves ${snapshot.medievalMovesRemaining}/4",
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = AmberGold,
+            modifier = Modifier.testTag("medieval_moves_counter"),
+          )
+          if (isCarriageUnloadRange) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = Color(0xFF065F46),
+            ) {
+              Text(
+                text = "Drop Unit",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFA7F3D0),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+              )
+            }
+          } else if (recruitTargeting != null) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = Color(0xFF14532D),
+            ) {
+              Text(
+                text = "Place ${recruitTargeting.option.label}",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF86EFAC),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+              )
+            }
+          }
+        }
+
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          RtsCamPill("Top") {
+            zoom = 1.9f
+            pan = Offset(0f, camMaxPanY)
+          }
+          RtsCamPill("Mid") {
+            zoom = 1.85f
+            pan = Offset.Zero
+          }
+          RtsCamPill("Bot") {
+            zoom = 1.9f
+            pan = Offset(0f, -camMaxPanY)
+          }
+          RtsCamPill("Full") {
+            zoom = 1.0f
+            pan = Offset.Zero
+          }
+          Surface(
+            shape = RoundedCornerShape(7.dp),
+            color = AmberGold,
+            modifier =
+              Modifier.clip(RoundedCornerShape(7.dp))
+                .clickable(enabled = !snapshot.isTerminal, onClick = onEndMedievalTurn)
+                .testTag("medieval_end_turn_button"),
+          ) {
+            Text(
+              text = "End",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFF1E1608),
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+        }
+      }
+    }
+
+    // RTS Pan & Pinch-Zoom Battlefield Viewport
+    BoxWithConstraints(
+      modifier =
+        Modifier.weight(1f)
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(Color(0xFF0E0C0A))
+          .border(1.5.dp, AmberGold.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+      contentAlignment = Alignment.Center,
+    ) {
+      val fitSquareDp: Dp = minOf((maxWidth - 6.dp) / cols, (maxHeight - 6.dp) / rows)
+      val boardWidthDp = fitSquareDp * cols
+      val boardHeightDp = fitSquareDp * rows
+      val density = LocalDensity.current
+      val viewportW = with(density) { maxWidth.toPx() }
+      val viewportH = with(density) { maxHeight.toPx() }
+      val boardWidthPx = with(density) { boardWidthDp.toPx() }
+      val boardHeightPx = with(density) { boardHeightDp.toPx() }
+      val squarePx = with(density) { fitSquareDp.toPx() }
+
+      fun clampPan(rawPan: Offset, z: Float): Offset {
+        val maxPanX = ((boardWidthPx * z - viewportW) * 0.5f + 40f).coerceAtLeast(40f)
+        val maxPanY = ((boardHeightPx * z - viewportH) * 0.5f + 40f).coerceAtLeast(40f)
+        return Offset(
+          x = rawPan.x.coerceIn(-maxPanX, maxPanX),
+          y = rawPan.y.coerceIn(-maxPanY, maxPanY),
+        )
+      }
+
+      val maxPanAt19 = ((boardHeightPx * 1.9f - viewportH) * 0.5f + 40f).coerceAtLeast(40f)
+      SideEffect { camMaxPanY = maxPanAt19 }
+
+      // Automatically teleport camera to the active player's Kingdom when moves finish & turn switches
+      LaunchedEffect(snapshot.turn, boardHeightPx, viewportH) {
+        if (boardHeightPx > 0f && viewportH > 0f && lastAutoCamTurn != snapshot.turn) {
+          lastAutoCamTurn = snapshot.turn
+          val targetZoom = 1.9f
+          val targetY = if (snapshot.turn == PieceColor.BLACK) maxPanAt19 else -maxPanAt19
+          zoom = targetZoom
+          pan = clampPan(Offset(0f, targetY), targetZoom)
+        }
+      }
+
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .pointerInput(boardWidthPx, boardHeightPx, viewportW, viewportH) {
+              val touchSlop = viewConfiguration.touchSlop
+              awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val startPos = down.position
+                var didTransform = false
+                var totalMoved = 0f
+                var longHoldTriggered = false
+
+                fun vpToCell(pos: Offset): BoardCell? {
+                  val localX = (pos.x - viewportW * 0.5f - latestPan.x) / latestZoom + boardWidthPx * 0.5f
+                  val localY = (pos.y - viewportH * 0.5f - latestPan.y) / latestZoom + boardHeightPx * 0.5f
+                  val col = (localX / squarePx).toInt()
+                  val row = (localY / squarePx).toInt()
+                  return if (row in 0 until rows && col in 0 until cols) BoardCell(row, col) else null
+                }
+
+                val startCell = vpToCell(startPos)
+                val startPiece =
+                  startCell?.let { latestSnapshot.board.getOrNull(it.row)?.getOrNull(it.col) }
+                val startFrozen =
+                  startCell != null && (latestSnapshot.cellMeta[startCell]?.frozenTurns ?: 0) > 0
+                val canHoldForAbility =
+                  startCell != null &&
+                    latestPendingTargeting == null &&
+                    latestAbilityMenuCell == null &&
+                    !latestSnapshot.isTerminal &&
+                    !startFrozen &&
+                    startPiece != null &&
+                    startPiece.color == latestSnapshot.turn &&
+                    startPiece.hasAbility(
+                      latestSnapshot.arcaneMode,
+                      latestCustomModelsById,
+                      latestUniversalAbilitiesFor(startPiece.type),
+                    )
+                val holdJob =
+                  if (canHoldForAbility && startCell != null) {
+                    holdScope.launch {
+                      delay(900L)
+                      if (!didTransform) {
+                        longHoldTriggered = true
+                        latestOnPieceLongHold(startCell)
+                      }
+                    }
+                  } else null
+
+                try {
+                  while (true) {
+                    val event = awaitPointerEvent()
+                    val pressedCount = event.changes.count { it.pressed }
+                    if (pressedCount >= 2) {
+                      holdJob?.cancel()
+                      val zChange = event.calculateZoom()
+                      val panDelta = event.calculatePan()
+                      val nextZoom = (latestZoom * zChange).coerceIn(1.0f, 3.2f)
+                      zoom = nextZoom
+                      pan = clampPan(latestPan + panDelta, nextZoom)
+                      didTransform = true
+                      event.changes.forEach { it.consume() }
+                    } else if (pressedCount == 1) {
+                      val active = event.changes.firstOrNull { it.pressed } ?: break
+                      val delta = active.position - active.previousPosition
+                      totalMoved += hypot(delta.x, delta.y)
+                      if (!longHoldTriggered && (didTransform || totalMoved > touchSlop)) {
+                        holdJob?.cancel()
+                        didTransform = true
+                        pan = clampPan(latestPan + delta, latestZoom)
+                        active.consume()
+                      }
+                    } else {
+                      holdJob?.cancel()
+                      if (longHoldTriggered) {
+                        event.changes.forEach { it.consume() }
+                      } else if (!didTransform) {
+                        val tapped = vpToCell(startPos)
+                        if (tapped != null) {
+                          latestOnCellTap(tapped)
+                        }
+                      }
+                      break
+                    }
+                  }
+                } finally {
+                  holdJob?.cancel()
+                }
+              }
+            },
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(width = boardWidthDp, height = boardHeightDp)
+              .graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                translationX = pan.x
+                translationY = pan.y
+              }
+              .border(1.5.dp, boardTheme.borderColor, RoundedCornerShape(4.dp))
+        ) {
+          // Layer 1: Board squares, interior Resource Depots, last-move & selection tints
+          Column(modifier = Modifier.fillMaxSize()) {
+            for (r in 0 until rows) {
+              Row(modifier = Modifier.weight(1f)) {
+                for (c in 0 until cols) {
+                  val cell = BoardCell(r, c)
+                  val isLight = (r + c) % 2 == 0
+                  val baseColor = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
+                  val isSelected = selectedCell == cell
+                  val isLastMove = snapshot.lastMoveFrom == cell || snapshot.lastMoveTo == cell
+                  val isDropoff = cell in allDropoffCells
+                  val isOutpostCell = snapshot.resourceOutposts.any { it.contains(cell) }
+
+                  Box(
+                    modifier =
+                      Modifier.weight(1f)
+                        .fillMaxSize()
+                        .background(baseColor)
+                        .then(if (isOutpostCell) Modifier.background(Color(0x26D97706)) else Modifier)
+                        .then(
+                          if (isDropoff) {
+                            Modifier.background(Color(0x3310B981))
+                              .border(1.dp, Color(0xCC34D399))
+                          } else Modifier
+                        )
+                        .then(if (isLastMove) Modifier.background(boardTheme.lastMoveTint) else Modifier)
+                        .then(if (isSelected) Modifier.background(boardTheme.selectedTint) else Modifier),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    if (isDropoff) {
+                      Canvas(modifier = Modifier.fillMaxSize(0.84f)) {
+                        drawResourceDepotPad()
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Layer 2: 4x4 Resource Post Outpost Models (drawn beneath pieces so units inside stay crisp)
+          snapshot.resourceOutposts.forEach { op ->
+            val blockSize = fitSquareDp * op.size
+            Canvas(
+              modifier =
+                Modifier.offset(x = fitSquareDp * op.topLeft.col, y = fitSquareDp * op.topLeft.row)
+                  .size(blockSize)
+                  .testTag("outpost_model_${op.id}"),
+            ) {
+              drawResourceOutpostModel(
+                boxes = op.boxes,
+                progressPercent = op.progressPercent,
+              )
+            }
+          }
+
+          // Layer 3: Pieces, Fallen Units, Carried Resource Badges, Recruit & Legal Move Markers
+          Column(modifier = Modifier.fillMaxSize()) {
+            for (r in 0 until rows) {
+              Row(modifier = Modifier.weight(1f)) {
+                for (c in 0 until cols) {
+                  val cell = BoardCell(r, c)
+                  val piece = snapshot.board[r][c]
+                  val fallen = snapshot.fallenPieces[cell]
+                  val meta = snapshot.cellMeta[cell]
+                  val legalMove = legalMap[cell]
+                  val isRecruitTarget = recruitTargeting != null && cell in recruitTargeting.validCells
+
+                  val isTargetCandidate = pendingTargeting?.candidateCells?.contains(cell) == true
+                  val isTargetChosen = pendingTargeting?.chosenCells?.contains(cell) == true
+
+                  Box(
+                    modifier = Modifier.weight(1f).fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    if (isTargetCandidate) {
+                      Box(
+                        modifier =
+                          Modifier.fillMaxSize(0.92f)
+                            .background(AmberGold.copy(alpha = if (isTargetChosen) 0.42f else 0.22f))
+                            .border(
+                              width = if (isTargetChosen) 1.8.dp else 1.dp,
+                              color = if (isTargetChosen) Color(0xFF34D399) else AmberGold,
+                            )
+                      )
+                    }
+                    if (piece == null && fallen != null) {
+                      ChessPieceGraphic(
+                        piece = fallen,
+                        alpha = 0.58f,
+                        grayscale = true,
+                        modifier = Modifier.fillMaxSize(0.78f),
+                      )
+                    } else if (piece != null) {
+                      ChessPieceGraphic(
+                        piece = piece,
+                        alpha = 1f,
+                        modifier = Modifier.fillMaxSize(0.86f),
+                      )
+                      if (fallen != null) {
+                        Box(
+                          modifier =
+                            Modifier.align(Alignment.BottomStart)
+                              .padding(1.dp)
+                              .size((fitSquareDp * 0.24f).coerceIn(4.dp, 8.dp))
+                              .clip(CircleShape)
+                              .background(Color(0xFF9CA3AF).copy(alpha = 0.9f))
+                        )
+                      }
+                    }
+
+                    // Carried Resource Boxes indicator (never HP)
+                    val carriedBoxes = meta?.carriedBoxes ?: 0
+                    if (piece != null && carriedBoxes > 0) {
+                      Box(
+                        modifier =
+                          Modifier.align(Alignment.BottomEnd)
+                            .padding(0.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xEEB45309))
+                            .border(0.5.dp, Color(0xFFFDE68A), RoundedCornerShape(2.dp))
+                            .padding(horizontal = 2.dp),
+                      ) {
+                        Text(
+                          text = "x$carriedBoxes",
+                          fontFamily = JetBrainsMonoFontFamily,
+                          fontSize = (fitSquareDp.value * 0.24f).coerceIn(5f, 8f).sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color(0xFFFEF3C7),
+                        )
+                      }
+                    }
+
+                    // Carriage Passenger Count (up to 3 units)
+                    val passengers = meta?.carriagePassengers ?: 0
+                    if (piece?.type == PieceType.CARRIAGE && passengers > 0) {
+                      Box(
+                        modifier =
+                          Modifier.align(Alignment.TopEnd)
+                            .padding(0.5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xDD0E7490))
+                            .padding(horizontal = 2.dp),
+                      ) {
+                        Text(
+                          text = "$passengers/3",
+                          fontFamily = JetBrainsMonoFontFamily,
+                          fontSize = (fitSquareDp.value * 0.24f).coerceIn(5f, 8f).sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color.White,
+                        )
+                      }
+                    }
+
+                    // Medic Revive Cooldown Pill (3 turns)
+                    val reviveCd = meta?.reviveCooldown ?: 0
+                    if (piece?.type == PieceType.MEDIC && reviveCd > 0) {
+                      Box(
+                        modifier =
+                          Modifier.align(Alignment.TopEnd)
+                            .padding(0.5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xDD7F1D1D))
+                            .padding(horizontal = 2.dp),
+                      ) {
+                        Text(
+                          text = "$reviveCd",
+                          fontFamily = JetBrainsMonoFontFamily,
+                          fontSize = (fitSquareDp.value * 0.24f).coerceIn(5f, 8f).sp,
+                          fontWeight = FontWeight.Bold,
+                          color = Color(0xFFFCA5A5),
+                        )
+                      }
+                    }
+
+                    // Recruit placement highlights strictly inside own Kingdom walls
+                    if (isRecruitTarget) {
+                      Box(
+                        modifier =
+                          Modifier.fillMaxSize(0.86f)
+                            .background(Color(0x4410B981), RoundedCornerShape(3.dp))
+                            .border(1.2.dp, Color(0xFF4ADE80), RoundedCornerShape(3.dp))
+                      )
+                    }
+
+                    // Movement Range Highlight Indicators (standard, ride carriage, unload, revive)
+                    if (legalMove != null) {
+                      when (legalMove.moveKind) {
+                        MedievalMoveKind.REVIVE_ALLY -> {
+                          Box(
+                            modifier =
+                              Modifier.fillMaxSize(0.92f)
+                                .background(Color(0x4410B981))
+                                .border(1.5.dp, Color(0xFF34D399), CircleShape)
+                          )
+                        }
+                        MedievalMoveKind.BOARD_CARRIAGE -> {
+                          Box(
+                            modifier =
+                              Modifier.fillMaxSize(0.92f)
+                                .background(Color(0x4406B6D4))
+                                .border(1.5.dp, Color(0xFF38BDF8), RoundedCornerShape(4.dp))
+                          )
+                        }
+                        MedievalMoveKind.UNLOAD_CARRIAGE -> {
+                          Box(
+                            modifier =
+                              Modifier.fillMaxSize(0.84f)
+                                .background(Color(0x4410B981), CircleShape)
+                                .border(1.5.dp, Color(0xFF34D399), CircleShape)
+                          )
+                        }
+                        MedievalMoveKind.STANDARD -> {
+                          if (legalMove.capturedPiece != null) {
+                            Box(
+                              modifier =
+                                Modifier.fillMaxSize(0.88f)
+                                  .border(1.5.dp, Color(0x99EF4444), CircleShape)
+                            )
+                          } else {
+                            Box(
+                              modifier =
+                                Modifier.size((fitSquareDp * 0.34f).coerceAtLeast(4.dp))
+                                  .clip(CircleShape)
+                                  .background(Color(0x661C1917))
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Resource box visualizer is rendered directly at the 5 Resource Box slots inside Layer 2's chess-designed 4x4 Outpost model.
+
+          // Floating Mini Preview Model hovering above Carriage during drop-off selection
+          if (isCarriageUnloadRange && selectedCell != null) {
+            val carriage = snapshot.board.getOrNull(selectedCell.row)?.getOrNull(selectedCell.col)
+            val cMeta = snapshot.cellMeta[selectedCell]
+            val cargoList =
+              if (cMeta?.carriageCargo?.isNotEmpty() == true) cMeta.carriageCargo
+              else List(cMeta?.carriagePassengers ?: 0) { PieceType.PAWN }
+            if (carriage?.type == PieceType.CARRIAGE && cargoList.isNotEmpty()) {
+              val activeIdx = carriageUnloadIndex.coerceIn(0, cargoList.lastIndex)
+              val previewType = cargoList[activeIdx]
+              val badgeSize = (fitSquareDp * 1.15f).coerceAtLeast(18.dp)
+              val hoverX = fitSquareDp * selectedCell.col + (fitSquareDp - badgeSize) * 0.5f
+              val hoverY =
+                if (selectedCell.row > 0) fitSquareDp * (selectedCell.row - 1.05f)
+                else fitSquareDp * (selectedCell.row + 1.05f)
+              Surface(
+                shape = CircleShape,
+                color = Color(0xEE0F172A),
+                shadowElevation = 6.dp,
+                modifier =
+                  Modifier.offset(x = hoverX, y = hoverY)
+                    .size(badgeSize)
+                    .border(1.5.dp, Color(0xFF34D399), CircleShape)
+                    .testTag("carriage_hover_preview"),
+              ) {
+                Box(
+                  modifier = Modifier.fillMaxSize().padding(2.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  ChessPieceGraphic(
+                    piece = Piece(carriage.color, previewType),
+                    modifier = Modifier.fillMaxSize(0.84f),
+                  )
+                  if (cargoList.size > 1) {
+                    Text(
+                      text = "${activeIdx + 1}/${cargoList.size}",
+                      fontFamily = JetBrainsMonoFontFamily,
+                      fontSize = (fitSquareDp.value * 0.24f).coerceIn(5f, 8f).sp,
+                      fontWeight = FontWeight.Bold,
+                      color = Color(0xFFA7F3D0),
+                      modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          // Fast Archer Arrow Projectile Canvas (attack & Overwatch)
+          val arrowEvent = snapshot.lastArcherArrowVfx
+          val arrowAnim = remember { Animatable(1f) }
+          LaunchedEffect(arrowEvent?.id) {
+            if (arrowEvent != null) {
+              arrowAnim.snapTo(0f)
+              arrowAnim.animateTo(1f, tween(durationMillis = 220, easing = LinearEasing))
+            }
+          }
+          if (arrowEvent != null && arrowAnim.value < 1f) {
+            val t = arrowAnim.value
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              val fromPx =
+                Offset(
+                  (arrowEvent.fromCell.col + 0.5f) * squarePx,
+                  (arrowEvent.fromCell.row + 0.5f) * squarePx,
+                )
+              val toPx =
+                Offset(
+                  (arrowEvent.toCell.col + 0.5f) * squarePx,
+                  (arrowEvent.toCell.row + 0.5f) * squarePx,
+                )
+              val head = Offset(fromPx.x + (toPx.x - fromPx.x) * t, fromPx.y + (toPx.y - fromPx.y) * t)
+              val angleDeg =
+                Math.toDegrees(atan2((toPx.y - fromPx.y).toDouble(), (toPx.x - fromPx.x).toDouble()))
+                  .toFloat()
+              val arrowLen = (squarePx * 0.72f).coerceAtLeast(8f)
+              rotate(degrees = angleDeg, pivot = head) {
+                // Shaft
+                drawLine(
+                  color = Color(0xFFFDE68A),
+                  start = Offset(head.x - arrowLen, head.y),
+                  end = head,
+                  strokeWidth = (squarePx * 0.10f).coerceAtLeast(2f),
+                  cap = StrokeCap.Round,
+                )
+                // Steel arrowhead
+                val tip =
+                  Path().apply {
+                    moveTo(head.x + arrowLen * 0.16f, head.y)
+                    lineTo(head.x - arrowLen * 0.18f, head.y - arrowLen * 0.18f)
+                    lineTo(head.x - arrowLen * 0.18f, head.y + arrowLen * 0.18f)
+                    close()
+                  }
+                drawPath(tip, Color(0xFFE5E7EB))
+                // Fletching tail
+                drawLine(
+                  color = Color(0xFFEF4444),
+                  start = Offset(head.x - arrowLen * 0.85f, head.y),
+                  end = Offset(head.x - arrowLen * 1.05f, head.y - arrowLen * 0.14f),
+                  strokeWidth = (squarePx * 0.08f).coerceAtLeast(1.6f),
+                )
+                drawLine(
+                  color = Color(0xFFEF4444),
+                  start = Offset(head.x - arrowLen * 0.85f, head.y),
+                  end = Offset(head.x - arrowLen * 1.05f, head.y + arrowLen * 0.14f),
+                  strokeWidth = (squarePx * 0.08f).coerceAtLeast(1.6f),
+                )
+              }
+            }
+          }
+
+          // Universal Coded Skill VFX Overlay inside zoomed/panned Medieval battlefield
+          ArcaneVfxOverlay(
+            arcaneMode = snapshot.arcaneMode,
+            splitHazard = snapshot.splitHazard,
+            halfBarrierCols = snapshot.halfBarrierCols,
+            pendingBombardments = snapshot.pendingBombardments,
+            lastSplitVfx = snapshot.lastSplitVfx,
+            lastFireballVfx = snapshot.lastFireballVfx,
+            lastClearanceVfx = snapshot.lastClearanceVfx,
+            lastSnipeVfx = snapshot.lastSnipeVfx,
+            lastRailgunVfx = snapshot.lastRailgunVfx,
+            lastTrampleVfx = snapshot.lastTrampleVfx,
+            lastCustomSkillVfx = snapshot.lastCustomSkillVfx,
+            lastRogueAnnihilateVfx = snapshot.lastRogueAnnihilateVfx,
+            lastRogueHurlVfx = snapshot.lastRogueHurlVfx,
+            activeTurnColor = snapshot.turn,
+            rowBoundsY = { row -> (row * squarePx) to ((row + 1) * squarePx) },
+            halfSeamSegmentForCol = { col -> Offset.Zero to Offset.Zero },
+            centerForCell = { cell ->
+              Offset((cell.col + 0.5f) * squarePx, (cell.row + 0.5f) * squarePx)
+            },
+            cellRadiusPx = squarePx * 0.45f,
+          )
+        }
+
+        // Viewport-space Radial Menu for Universal Coded Abilities in Medieval mode
+        if (abilityMenuCell != null) {
+          val menuPiece = snapshot.board.getOrNull(abilityMenuCell.row)?.getOrNull(abilityMenuCell.col)
+          val resolvedUniversal =
+            if (menuPiece != null) universalAbilitiesFor(menuPiece.type) else emptyList()
+          if (menuPiece != null && menuPiece.hasAbility(snapshot.arcaneMode, customModelsById, resolvedUniversal)) {
+            val localCenterX = (abilityMenuCell.col + 0.5f) * squarePx - boardWidthPx * 0.5f
+            val localCenterY = (abilityMenuCell.row + 0.5f) * squarePx - boardHeightPx * 0.5f
+            val vpX = viewportW * 0.5f + pan.x + localCenterX * zoom
+            val vpY = viewportH * 0.5f + pan.y + localCenterY * zoom
+            val pieceMeta = snapshot.cellMeta[abilityMenuCell] ?: PieceMeta()
+            val universalCap = maxOf(snapshot.maxAbilitiesPerTurn, 2 + snapshot.bonusAbilitiesThisTurn)
+            val universalUsed = snapshot.abilitiesUsedThisTurn >= universalCap
+            PieceAbilityRadialMenuOverlay(
+              arcaneMode = snapshot.arcaneMode,
+              pieceType = menuPiece.type,
+              pieceMeta = pieceMeta,
+              anchorPxX = vpX,
+              anchorPxY = vpY,
+              boardWidthPx = viewportW,
+              boardHeightPx = viewportH,
+              page = abilityMenuPage,
+              cooldowns = pieceMeta.cooldowns,
+              playerKills = snapshot.killsByColor[snapshot.turn] ?: 0,
+              canSacrificeKnight = false,
+              canSacrificeRook = false,
+              canSacrificeBishop = false,
+              canRecruit = false,
+              canUpgrade = false,
+              canBarricade = false,
+              canEnforge = false,
+              canDropoff = false,
+              canBishopSwitch = false,
+              canBishopSnipe = false,
+              canBishopStraight = false,
+              canRookFortitude = false,
+              canRookHalf = false,
+              canRookTeleport = false,
+              canSplitChess = false,
+              canBombardment = false,
+              canKingRewrite = false,
+              canClearance = false,
+              canSummonPawn = false,
+              canSummonRook = false,
+              canSummonBishop = false,
+              canSummonKnight = false,
+              canReplenish = false,
+              abilityUsedThisTurn = snapshot.abilityUsedThisTurn,
+              rotationDeg = 0f,
+              onOpenSacrificeMenu = {},
+              onOpenSummonMenu = {},
+              onBackToMain = {},
+              onSelectSacrificeOption = {},
+              onSelectSummonOption = {},
+              onCastRecruit = {},
+              onStartUpgrade = {},
+              onCastBarricade = {},
+              onStartEnforge = {},
+              onCastDropoff = {},
+              onStartBishopSwitch = {},
+              onStartBishopSnipe = {},
+              onCastBishopStraight = {},
+              onStartRookFortitude = {},
+              onStartRookHalf = {},
+              onStartRookTeleport = {},
+              onCastSplitChess = {},
+              onCastBombardment = {},
+              onCastKingRewrite = {},
+              onCastClearance = {},
+              onStartReplenish = {},
+              universalCodedAbilities = resolvedUniversal,
+              universalAbilityUsedThisTurn = universalUsed,
+              onCastCustomAbility = onCastCustomAbility,
+              onDismiss = onDismissAbilityMenu,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RtsCamPill(label: String, onClick: () -> Unit) {
+  Surface(
+    shape = RoundedCornerShape(6.dp),
+    color = MaterialTheme.colorScheme.surface,
+    modifier =
+      Modifier.clip(RoundedCornerShape(6.dp))
+        .border(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+        .clickable(onClick = onClick),
+  ) {
+    Text(
+      text = label,
+      fontSize = 10.sp,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+    )
+  }
+}

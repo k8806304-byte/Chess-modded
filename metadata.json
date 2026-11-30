@@ -1,0 +1,6 @@
+{
+  "name": "Mirror Chess",
+  "description": "Real-time single-device multiplayer chess with synchronized mirrored boards, tabletop face-to-face mode, and auto-flip pass-and-play.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
