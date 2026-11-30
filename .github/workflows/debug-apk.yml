@@ -1,0 +1,255 @@
+name: Android Debug APK
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Update the rolling debug-latest GitHub Release'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-debug-apk:
+    name: Build & Publish Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect project Gradle setup
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "./gradlew" ]; then
+            echo "has_wrapper=true" >> "$GITHUB_OUTPUT"
+            echo "gradle_version=" >> "$GITHUB_OUTPUT"
+            echo "Detected local Gradle wrapper (./gradlew)."
+          else
+            echo "has_wrapper=false" >> "$GITHUB_OUTPUT"
+            GRADLE_VER="$(python3 - <<'PY'
+          import pathlib, re
+
+          props = pathlib.Path("gradle/wrapper/gradle-wrapper.properties")
+          version = "9.3.1"
+          if props.exists():
+              text = props.read_text(encoding="utf-8", errors="ignore")
+              m = re.search(r"gradle-([0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9.]+)?)-(?:bin|all)\.zip", text)
+              if m:
+                  version = m.group(1)
+          print(version)
+          PY
+          )"
+            echo "gradle_version=${GRADLE_VER}" >> "$GITHUB_OUTPUT"
+            echo "No ./gradlew found; adapted to Gradle ${GRADLE_VER} from gradle-wrapper.properties."
+          fi
+
+      - name: Prepare debug signing keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "debug.keystore" ]; then
+            echo "Using existing debug.keystore."
+          elif [ -f "debug.keystore.base64" ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64 for consistent app updates."
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated fallback debug.keystore."
+          fi
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -n "${SDK_ROOT}" ]; then
+            SDKMANAGER="$(find "${SDK_ROOT}" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+            if [ -n "${SDKMANAGER}" ]; then
+              set +o pipefail
+              yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+              set -o pipefail
+              echo "Android SDK licenses verified via ${SDKMANAGER}."
+            fi
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.detect.outputs.gradle_version }}
+
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.detect.outputs.has_wrapper }}" = "true" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Locate Debug APK & extract metadata
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, hashlib, json, os, pathlib, re, shutil
+
+          candidates = sorted(glob.glob("**/build/outputs/apk/**/debug/*.apk", recursive=True))
+          if not candidates:
+              candidates = sorted(
+                  p for p in glob.glob("**/build/outputs/apk/**/*.apk", recursive=True)
+                  if "unsigned" not in p.lower()
+              )
+          if not candidates:
+              raise SystemExit("No Debug APK found under **/build/outputs/apk/")
+
+          preferred = [
+              p for p in candidates
+              if p.endswith("/app-debug.apk") or "universal" in pathlib.Path(p).name.lower()
+          ]
+          apk_path = pathlib.Path(preferred[0] if preferred else candidates[0])
+          meta_path = apk_path.parent / "output-metadata.json"
+
+          app_id = "unknown"
+          version_name = "unknown"
+          version_code = "unknown"
+
+          if meta_path.exists():
+              data = json.loads(meta_path.read_text(encoding="utf-8"))
+              app_id = str(data.get("applicationId", app_id))
+              elements = data.get("elements") or []
+              if elements:
+                  version_name = str(elements[0].get("versionName", version_name))
+                  version_code = str(elements[0].get("versionCode", version_code))
+
+          if app_id == "unknown" or version_name == "unknown":
+              for gradle_file in glob.glob("**/build.gradle*", recursive=True):
+                  text = pathlib.Path(gradle_file).read_text(encoding="utf-8", errors="ignore")
+                  if app_id == "unknown":
+                      m = re.search(r'applicationId\s*=?\s*["\']([^"\']+)["\']', text)
+                      if m:
+                          app_id = m.group(1)
+                  if version_name == "unknown":
+                      m = re.search(r'versionName\s*=?\s*["\']([^"\']+)["\']', text)
+                      if m:
+                          version_name = m.group(1)
+                  if version_code == "unknown":
+                      m = re.search(r'versionCode\s*=?\s*([0-9]+)', text)
+                      if m:
+                          version_code = m.group(1)
+
+          dist_dir = pathlib.Path("dist")
+          dist_dir.mkdir(parents=True, exist_ok=True)
+          stable_apk = dist_dir / "app-debug.apk"
+          shutil.copy2(apk_path, stable_apk)
+
+          sha256 = hashlib.sha256(stable_apk.read_bytes()).hexdigest()
+          size_mb = f"{stable_apk.stat().st_size / (1024 * 1024):.2f} MB"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"source_apk={apk_path.as_posix()}\n")
+              out.write(f"stable_apk={stable_apk.as_posix()}\n")
+              out.write(f"app_id={app_id}\n")
+              out.write(f"version_name={version_name}\n")
+              out.write(f"version_code={version_code}\n")
+              out.write(f"size_mb={size_mb}\n")
+              out.write(f"sha256={sha256}\n")
+          PY
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: ${{ steps.apk.outputs.stable_apk }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish rolling debug-latest GitHub Release
+        id: release
+        if: >-
+          github.event_name != 'pull_request' &&
+          (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+           (github.event_name == 'workflow_dispatch' && inputs.publish_release != false && inputs.publish_release != 'false'))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="debug-latest"
+          TITLE="Latest Debug APK (${{ steps.apk.outputs.version_name }} #${{ steps.apk.outputs.version_code }})"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/app-debug.apk"
+
+          cat > dist/release-notes.md <<EOF
+          Automatic Debug APK build from \`${GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`).
+
+          - **Direct Install APK:** [app-debug.apk](${DOWNLOAD_URL})
+          - **Application ID:** \`${{ steps.apk.outputs.app_id }}\`
+          - **Version:** \`${{ steps.apk.outputs.version_name }}\` (code \`${{ steps.apk.outputs.version_code }}\`)
+          - **Size:** ${{ steps.apk.outputs.size_mb }}
+          - **SHA-256:** \`${{ steps.apk.outputs.sha256 }}\`
+
+          Signed with the repository's debug keystore so new builds install directly over previous Debug APKs on Android without uninstalling.
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${{ steps.apk.outputs.stable_apk }}" --clobber
+            gh release edit "${TAG}" \
+              --prerelease \
+              --title "${TITLE}" \
+              --notes-file dist/release-notes.md
+          else
+            gh release create "${TAG}" "${{ steps.apk.outputs.stable_apk }}" \
+              --target "${GITHUB_SHA}" \
+              --prerelease \
+              --title "${TITLE}" \
+              --notes-file dist/release-notes.md
+          fi
+          echo "download_url=${DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Write build summary
+        shell: bash
+        run: |
+          {
+            echo "### Android Debug APK Ready"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Application ID | \`${{ steps.apk.outputs.app_id }}\` |"
+            echo "| Version | \`${{ steps.apk.outputs.version_name }}\` (code \`${{ steps.apk.outputs.version_code }}\`) |"
+            echo "| APK Size | ${{ steps.apk.outputs.size_mb }} |"
+            echo "| SHA-256 | \`${{ steps.apk.outputs.sha256 }}\` |"
+            if [ -n "${{ steps.release.outputs.download_url }}" ]; then
+              echo "| Direct APK Install Link | [Download app-debug.apk](${{ steps.release.outputs.download_url }}) |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
