@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import com.example.chess.AbilityCooldownState
 import com.example.chess.ArcaneSummonOption
 import com.example.chess.BoardCell
+import com.example.chess.BrilliantMoveEvent
 import com.example.chess.GameMode
 import com.example.chess.MedievalMoveKind
 import com.example.chess.MultiMove
@@ -159,6 +160,10 @@ fun ChessBoard(
   isCarriageUnloadRange: Boolean = false,
   carriageUnloadIndex: Int = 0,
   onEndMedievalTurn: () -> Unit = {},
+  brilliantMoveEvent: BrilliantMoveEvent? = null,
+  showBrilliantVideo: Boolean = false,
+  isGamePaused: Boolean = false,
+  onDismissBrilliantVideo: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   if (snapshot.gameMode == GameMode.MEDIEVAL) {
@@ -180,6 +185,10 @@ fun ChessBoard(
       onCastCustomAbility = onCastCustomAbility,
       onDismissAbilityMenu = onDismissAbilityMenu,
       onEndMedievalTurn = onEndMedievalTurn,
+      brilliantMoveEvent = brilliantMoveEvent,
+      showBrilliantVideo = showBrilliantVideo,
+      isGamePaused = isGamePaused,
+      onDismissBrilliantVideo = onDismissBrilliantVideo,
       modifier = modifier,
     )
     return
@@ -528,6 +537,10 @@ fun ChessBoard(
                     }
                   }
 
+                  if (brilliantMoveEvent?.cell == cell) {
+                    BrilliantPieceGlow(squareSideDp = squareSideDp)
+                  }
+
                   if (piece != null) {
                     ChessPieceGraphic(
                       piece = piece,
@@ -537,6 +550,16 @@ fun ChessBoard(
                         Modifier.fillMaxSize(0.86f).graphicsLayer {
                           rotationZ = rotationForPieceColor(piece.color)
                         },
+                    )
+                  }
+
+                  if (brilliantMoveEvent?.cell == cell) {
+                    BrilliantSquareBadge(
+                      squareSideDp = squareSideDp,
+                      modifier =
+                        Modifier.align(
+                          if (meta?.secondLife == true) Alignment.TopStart else Alignment.TopEnd
+                        ),
                     )
                   }
 
@@ -815,6 +838,26 @@ fun ChessBoard(
           }
         }
       }
+
+      // Sibling Overlay Box for Brilliant (!!) Floating Video Player with Sound
+      if (brilliantMoveEvent != null && abilityMenuCell == null && !isCustomizingBoard) {
+        val bCell = brilliantMoveEvent.cell
+        if (bCell.row in 0 until gridSize && bCell.col in 0 until gridSize) {
+          Box(modifier = Modifier.size(innerSideDp)) {
+            BrilliantVideoFloatingBox(
+              event = brilliantMoveEvent,
+              visible = showBrilliantVideo,
+              anchorCenterXPx = (bCell.col + 0.5f) * squareSidePx,
+              anchorCenterYPx = (bCell.row + 0.5f) * squareSidePx,
+              cellSizePx = squareSidePx,
+              containerWidthPx = innerSidePx,
+              containerHeightPx = innerSidePx,
+              isGamePaused = isGamePaused,
+              onDismiss = onDismissBrilliantVideo,
+            )
+          }
+        }
+      }
     }
   }
 }
@@ -914,6 +957,10 @@ private fun MedievalRtsBoard(
   onCastCustomAbility: (CustomAbility) -> Unit,
   onDismissAbilityMenu: () -> Unit,
   onEndMedievalTurn: () -> Unit,
+  brilliantMoveEvent: BrilliantMoveEvent? = null,
+  showBrilliantVideo: Boolean = false,
+  isGamePaused: Boolean = false,
+  onDismissBrilliantVideo: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val rows = snapshot.gridSizeRows
@@ -1270,6 +1317,9 @@ private fun MedievalRtsBoard(
                             )
                       )
                     }
+                    if (brilliantMoveEvent?.cell == cell) {
+                      BrilliantPieceGlow(squareSideDp = fitSquareDp)
+                    }
                     if (piece == null && fallen != null) {
                       ChessPieceGraphic(
                         piece = fallen,
@@ -1288,11 +1338,17 @@ private fun MedievalRtsBoard(
                           modifier =
                             Modifier.align(Alignment.BottomStart)
                               .padding(1.dp)
-                              .size((fitSquareDp * 0.24f).coerceIn(4.dp, 8.dp))
+                              .size((fitSquareDp * 0.24f).coerceAtLeast(4.dp).coerceAtMost(8.dp))
                               .clip(CircleShape)
                               .background(Color(0xFF9CA3AF).copy(alpha = 0.9f))
                         )
                       }
+                    }
+                    if (brilliantMoveEvent?.cell == cell) {
+                      BrilliantSquareBadge(
+                        squareSideDp = fitSquareDp,
+                        modifier = Modifier.align(Alignment.TopStart),
+                      )
                     }
 
                     // Carried Resource Boxes indicator (never HP)
@@ -1631,6 +1687,28 @@ private fun MedievalRtsBoard(
               universalAbilityUsedThisTurn = universalUsed,
               onCastCustomAbility = onCastCustomAbility,
               onDismiss = onDismissAbilityMenu,
+            )
+          }
+        }
+
+        // Viewport-space Brilliant (!!) Floating Video Player with Sound
+        if (brilliantMoveEvent != null && abilityMenuCell == null) {
+          val bCell = brilliantMoveEvent.cell
+          val localCenterX = (bCell.col + 0.5f) * squarePx - boardWidthPx * 0.5f
+          val localCenterY = (bCell.row + 0.5f) * squarePx - boardHeightPx * 0.5f
+          val vpX = viewportW * 0.5f + pan.x + localCenterX * zoom
+          val vpY = viewportH * 0.5f + pan.y + localCenterY * zoom
+          Box(modifier = Modifier.fillMaxSize()) {
+            BrilliantVideoFloatingBox(
+              event = brilliantMoveEvent,
+              visible = showBrilliantVideo,
+              anchorCenterXPx = vpX,
+              anchorCenterYPx = vpY,
+              cellSizePx = squarePx * zoom,
+              containerWidthPx = viewportW,
+              containerHeightPx = viewportH,
+              isGamePaused = isGamePaused,
+              onDismiss = onDismissBrilliantVideo,
             )
           }
         }

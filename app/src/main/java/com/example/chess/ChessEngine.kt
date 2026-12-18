@@ -647,15 +647,20 @@ object ChessEngine {
       pushMove(to)
     }
 
-    // 2. Knight leaps
-    if (profile.knightLeaps) {
-      val jumps = listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
-      for ((dr, dc) in jumps) {
+    // 2. Exotic & Knight leaps (Knight, Camel, Zebra, Giraffe, Elephant, Dabbaba)
+    fun addLeaps(deltas: List<Pair<Int, Int>>) {
+      for ((dr, dc) in deltas) {
         val r = square.row + dr
         val c = square.col + dc
         if (r in 0..7 && c in 0..7) pushMove(Square(r, c))
       }
     }
+    if (profile.knightLeaps) addLeaps(listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1))
+    if (profile.camelLeaps) addLeaps(listOf(-3 to -1, -3 to 1, -1 to -3, -1 to 3, 1 to -3, 1 to 3, 3 to -1, 3 to 1))
+    if (profile.zebraLeaps) addLeaps(listOf(-3 to -2, -3 to 2, -2 to -3, -2 to 3, 2 to -3, 2 to 3, 3 to -2, 3 to 2))
+    if (profile.giraffeLeaps) addLeaps(listOf(-4 to -1, -4 to 1, -1 to -4, -1 to 4, 1 to -4, 1 to 4, 4 to -1, 4 to 1))
+    if (profile.elephantLeaps) addLeaps(listOf(-2 to -2, -2 to 2, 2 to -2, 2 to 2))
+    if (profile.dabbabaLeaps) addLeaps(listOf(-2 to 0, 2 to 0, 0 to -2, 0 to 2))
 
     // 3. Pawn forward step + diagonal captures
     if (profile.pawnForward) {
@@ -678,25 +683,35 @@ object ChessEngine {
       }
     }
 
-    // 4. Orthogonal & Diagonal sliding rays bounded by maxSlideSteps
-    val dirs = mutableListOf<Pair<Int, Int>>()
-    if (profile.slideOrthogonal) dirs.addAll(listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1))
-    if (profile.slideDiagonal) dirs.addAll(listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1))
-    val maxSteps = profile.maxSlideSteps.coerceIn(1, 7)
-    for ((dr, dc) in dirs) {
+    // 4. Orthogonal & Diagonal sliding rays bounded by maxSlideSteps (with optional phaseThrough)
+    fun castRay(dr: Int, dc: Int, stepsLimit: Int, checkAdjacentBarrier: Boolean) {
       var prev = square
-      for (step in 1..maxSteps) {
+      var blockersSeen = 0
+      val maxBlockers = if (profile.phaseThrough) 1 else 0
+      for (step in 1..stepsLimit.coerceIn(1, 7)) {
         val cur = Square(square.row + dr * step, square.col + dc * step)
-        if (!cur.isValid || crossesHalfBarrier(prev, cur, blockedHalfCols)) break
+        if (!cur.isValid || (checkAdjacentBarrier && crossesHalfBarrier(prev, cur, blockedHalfCols))) break
         val target = board[cur.row][cur.col]
         if (target == null) {
           pushMove(cur)
         } else {
           if (target.color != piece.color) pushMove(cur)
-          break
+          if (blockersSeen < maxBlockers) {
+            blockersSeen++
+          } else {
+            break
+          }
         }
         prev = cur
       }
+    }
+
+    val dirs = mutableListOf<Pair<Int, Int>>()
+    if (profile.slideOrthogonal) dirs.addAll(listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1))
+    if (profile.slideDiagonal) dirs.addAll(listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1))
+    val maxSteps = profile.maxSlideSteps.coerceIn(1, 7)
+    for ((dr, dc) in dirs) {
+      castRay(dr, dc, maxSteps, checkAdjacentBarrier = true)
     }
 
     // 5. Custom directional rays synthesized from code (move ray dr dc len)
@@ -704,18 +719,27 @@ object ChessEngine {
       if (ray.dr == 0 && ray.dc == 0) continue
       val dr = ray.dr * drSign
       val dc = ray.dc
-      var prev = square
-      for (step in 1..ray.maxSteps.coerceIn(1, 7)) {
-        val cur = Square(square.row + dr * step, square.col + dc * step)
-        if (!cur.isValid || (abs(dr) <= 1 && abs(dc) <= 1 && crossesHalfBarrier(prev, cur, blockedHalfCols))) break
-        val target = board[cur.row][cur.col]
-        if (target == null) {
-          pushMove(cur)
-        } else {
-          if (target.color != piece.color) pushMove(cur)
-          break
+      castRay(dr, dc, ray.maxSteps, checkAdjacentBarrier = abs(dr) <= 1 && abs(dc) <= 1)
+    }
+
+    // 6. Cannon / Hopper orthogonal slide + 1-screen jump capture
+    if (profile.cannonHopper) {
+      for ((dr, dc) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
+        var prev = square
+        var jumpedScreen = false
+        for (step in 1..maxSteps) {
+          val cur = Square(square.row + dr * step, square.col + dc * step)
+          if (!cur.isValid || crossesHalfBarrier(prev, cur, blockedHalfCols)) break
+          val target = board[cur.row][cur.col]
+          if (!jumpedScreen) {
+            if (target == null) pushMove(cur)
+            else jumpedScreen = true
+          } else if (target != null) {
+            if (target.color != piece.color) pushMove(cur)
+            break
+          }
+          prev = cur
         }
-        prev = cur
       }
     }
   }

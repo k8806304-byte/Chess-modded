@@ -54,6 +54,11 @@ data class GridOffset(val dr: Int, val dc: Int)
 
 data class CustomRay(val dr: Int, val dc: Int, val maxSteps: Int = 7)
 
+enum class CodingFocusMode(val label: String) {
+  SKILL("Skill Making"),
+  MOVEMENT("Movement Making"),
+}
+
 data class CustomMovementProfile(
   val stepOffsets: Set<GridOffset> =
     setOf(GridOffset(-1, 0), GridOffset(1, 0), GridOffset(0, -1), GridOffset(0, 1)),
@@ -63,6 +68,13 @@ data class CustomMovementProfile(
   val pawnForward: Boolean = false,
   val maxSlideSteps: Int = 7,
   val customRays: List<CustomRay> = emptyList(),
+  val camelLeaps: Boolean = false,
+  val zebraLeaps: Boolean = false,
+  val giraffeLeaps: Boolean = false,
+  val elephantLeaps: Boolean = false,
+  val dabbabaLeaps: Boolean = false,
+  val cannonHopper: Boolean = false,
+  val phaseThrough: Boolean = false,
 ) {
   fun summaryText(): String {
     val tags = mutableListOf<String>()
@@ -70,6 +82,13 @@ data class CustomMovementProfile(
     if (slideDiagonal) tags.add("Diag($maxSlideSteps)")
     if (knightLeaps) tags.add("Knight")
     if (pawnForward) tags.add("Pawn")
+    if (camelLeaps) tags.add("Camel")
+    if (zebraLeaps) tags.add("Zebra")
+    if (giraffeLeaps) tags.add("Giraffe")
+    if (elephantLeaps) tags.add("Elephant")
+    if (dabbabaLeaps) tags.add("Dabbaba")
+    if (cannonHopper) tags.add("Hopper")
+    if (phaseThrough) tags.add("Phase")
     if (stepOffsets.isNotEmpty()) tags.add("${stepOffsets.size} Steps")
     if (customRays.isNotEmpty()) tags.add("${customRays.size} Rays")
     return if (tags.isEmpty()) "Stationary" else tags.joinToString(" · ")
@@ -157,6 +176,15 @@ enum class TimelineSkillKind(val label: String) {
   REVIVE("Revive"),
   CLEANSE("Cleanse"),
   CHAIN("Chain"),
+  SNIPE("Snipe"),
+  METEOR("Meteor"),
+  BLINK_KILL("Blink Strike"),
+  RALLY("Rally"),
+  SHATTER("Shatter"),
+  VORTEX("Vortex"),
+  SHOCKWAVE("Shockwave"),
+  EXECUTE("Execute"),
+  RECALL("Recall"),
 }
 
 enum class TimelineEffectKind(val label: String) {
@@ -167,11 +195,17 @@ enum class TimelineEffectKind(val label: String) {
   ENCIRCLE("Encircle"),
   AURA("Aura"),
   RAY("Ray"),
+  SLASH("Slash"),
+  LIGHTNING("Lightning"),
+  VORTEX("Vortex"),
+  METEOR("Meteor"),
+  NOVA("Nova"),
 }
 
 enum class FrameEffectKind(val label: String) {
   IMPACT_FRAME("Impact Frame"),
   INVERT("Invert"),
+  SLASH_FRAME("Slash Frame"),
 }
 
 fun defaultLaneForCategory(category: TimelineCategory): Int =
@@ -213,12 +247,18 @@ data class TimelineClip(
     when {
       frameKind == FrameEffectKind.IMPACT_FRAME -> AbilityAccentHue.BLACK
       frameKind == FrameEffectKind.INVERT -> AbilityAccentHue.WHITE
+      frameKind == FrameEffectKind.SLASH_FRAME -> AbilityAccentHue.CRIMSON
       effectKind == TimelineEffectKind.POP -> AbilityAccentHue.GOLD
       effectKind == TimelineEffectKind.GRAB -> AbilityAccentHue.VIOLET
       effectKind == TimelineEffectKind.EXPANDING_CIRCLE -> AbilityAccentHue.CYAN
       effectKind == TimelineEffectKind.ENCIRCLE -> AbilityAccentHue.GOLD
       effectKind == TimelineEffectKind.AURA -> AbilityAccentHue.EMERALD
       effectKind == TimelineEffectKind.RAY -> AbilityAccentHue.GOLD
+      effectKind == TimelineEffectKind.SLASH -> AbilityAccentHue.CRIMSON
+      effectKind == TimelineEffectKind.LIGHTNING -> AbilityAccentHue.CYAN
+      effectKind == TimelineEffectKind.VORTEX -> AbilityAccentHue.VIOLET
+      effectKind == TimelineEffectKind.METEOR -> AbilityAccentHue.ORANGE
+      effectKind == TimelineEffectKind.NOVA -> AbilityAccentHue.GOLD
       skillKind == TimelineSkillKind.ELIMINATION -> AbilityAccentHue.CRIMSON
       skillKind == TimelineSkillKind.SWAP -> AbilityAccentHue.GOLD
       skillKind == TimelineSkillKind.DASH -> AbilityAccentHue.ORANGE
@@ -234,6 +274,15 @@ data class TimelineClip(
       skillKind == TimelineSkillKind.REVIVE -> AbilityAccentHue.EMERALD
       skillKind == TimelineSkillKind.CLEANSE -> AbilityAccentHue.WHITE
       skillKind == TimelineSkillKind.CHAIN -> AbilityAccentHue.CYAN
+      skillKind == TimelineSkillKind.SNIPE -> AbilityAccentHue.CYAN
+      skillKind == TimelineSkillKind.METEOR -> AbilityAccentHue.ORANGE
+      skillKind == TimelineSkillKind.BLINK_KILL -> AbilityAccentHue.CRIMSON
+      skillKind == TimelineSkillKind.RALLY -> AbilityAccentHue.EMERALD
+      skillKind == TimelineSkillKind.SHATTER -> AbilityAccentHue.GOLD
+      skillKind == TimelineSkillKind.VORTEX -> AbilityAccentHue.VIOLET
+      skillKind == TimelineSkillKind.SHOCKWAVE -> AbilityAccentHue.BLUE
+      skillKind == TimelineSkillKind.EXECUTE -> AbilityAccentHue.CRIMSON
+      skillKind == TimelineSkillKind.RECALL -> AbilityAccentHue.CYAN
       else -> AbilityAccentHue.CYAN
     },
 ) {
@@ -368,6 +417,7 @@ object OwnThingsRepository {
                 put("code", a.code)
                 put("targetType", a.targetType.name)
                 put("enabled", a.enabled)
+                put("focusMode", a.focusMode.name)
               }
             )
           }
@@ -400,6 +450,9 @@ object OwnThingsRepository {
               runCatching { AdaptationTargetType.valueOf(ao.optString("targetType")) }
                 .getOrDefault(AdaptationTargetType.ALL),
             enabled = ao.optBoolean("enabled", true),
+            focusMode =
+              runCatching { CodingFocusMode.valueOf(ao.optString("focusMode")) }
+                .getOrDefault(CodingFocusMode.SKILL),
           )
         }.getOrNull()
       }
@@ -459,6 +512,13 @@ object OwnThingsRepository {
           put("knightLeaps", m.movement.knightLeaps)
           put("pawnForward", m.movement.pawnForward)
           put("maxSlideSteps", m.movement.maxSlideSteps)
+          put("camelLeaps", m.movement.camelLeaps)
+          put("zebraLeaps", m.movement.zebraLeaps)
+          put("giraffeLeaps", m.movement.giraffeLeaps)
+          put("elephantLeaps", m.movement.elephantLeaps)
+          put("dabbabaLeaps", m.movement.dabbabaLeaps)
+          put("cannonHopper", m.movement.cannonHopper)
+          put("phaseThrough", m.movement.phaseThrough)
           put(
             "stepOffsets",
             JSONArray().apply {
@@ -557,6 +617,13 @@ object OwnThingsRepository {
           pawnForward = mvObj.optBoolean("pawnForward", false),
           maxSlideSteps = mvObj.optInt("maxSlideSteps", 7),
           customRays = customRays,
+          camelLeaps = mvObj.optBoolean("camelLeaps", false),
+          zebraLeaps = mvObj.optBoolean("zebraLeaps", false),
+          giraffeLeaps = mvObj.optBoolean("giraffeLeaps", false),
+          elephantLeaps = mvObj.optBoolean("elephantLeaps", false),
+          dabbabaLeaps = mvObj.optBoolean("dabbabaLeaps", false),
+          cannonHopper = mvObj.optBoolean("cannonHopper", false),
+          phaseThrough = mvObj.optBoolean("phaseThrough", false),
         ),
       assignedAbilityIds = assigned,
       createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
@@ -728,45 +795,108 @@ object OwnThingsRepository {
     )
   }
 
-  /** Helper to compute reachable preview squares on an 8x8 board for Functionality Editor. */
-  fun computeMovementPreview(profile: CustomMovementProfile, origin: BoardCell = BoardCell(4, 3)): Set<BoardCell> {
+  /** Helper to compute reachable preview squares on an 8x8 board for Functionality & Movement Studio. */
+  fun computeMovementPreview(
+    profile: CustomMovementProfile,
+    origin: BoardCell = BoardCell(4, 3),
+    board: List<List<Piece?>>? = null,
+    moverColor: PieceColor = PieceColor.WHITE,
+  ): Set<BoardCell> {
     val res = mutableSetOf<BoardCell>()
+    fun canLand(r: Int, c: Int): Boolean {
+      if (r !in 0..7 || c !in 0..7 || (r == origin.row && c == origin.col)) return false
+      val occ = board?.getOrNull(r)?.getOrNull(c) ?: return true
+      return occ.color != moverColor
+    }
+
     for (off in profile.stepOffsets) {
       val r = origin.row + off.dr
       val c = origin.col + off.dc
-      if (r in 0..7 && c in 0..7 && (r != origin.row || c != origin.col)) {
-        res.add(BoardCell(r, c))
-      }
+      if (canLand(r, c)) res.add(BoardCell(r, c))
     }
-    if (profile.knightLeaps) {
-      val jumps = listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
-      for ((dr, dc) in jumps) {
+
+    fun addLeaps(deltas: List<Pair<Int, Int>>) {
+      for ((dr, dc) in deltas) {
         val r = origin.row + dr
         val c = origin.col + dc
-        if (r in 0..7 && c in 0..7) res.add(BoardCell(r, c))
+        if (canLand(r, c)) res.add(BoardCell(r, c))
       }
     }
+
+    if (profile.knightLeaps) addLeaps(listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1))
+    if (profile.camelLeaps) addLeaps(listOf(-3 to -1, -3 to 1, -1 to -3, -1 to 3, 1 to -3, 1 to 3, 3 to -1, 3 to 1))
+    if (profile.zebraLeaps) addLeaps(listOf(-3 to -2, -3 to 2, -2 to -3, -2 to 3, 2 to -3, 2 to 3, 3 to -2, 3 to 2))
+    if (profile.giraffeLeaps) addLeaps(listOf(-4 to -1, -4 to 1, -1 to -4, -1 to 4, 1 to -4, 1 to 4, 4 to -1, 4 to 1))
+    if (profile.elephantLeaps) addLeaps(listOf(-2 to -2, -2 to 2, 2 to -2, 2 to 2))
+    if (profile.dabbabaLeaps) addLeaps(listOf(-2 to 0, 2 to 0, 0 to -2, 0 to 2))
+
     if (profile.pawnForward) {
-      if (origin.row - 1 in 0..7) res.add(BoardCell(origin.row - 1, origin.col))
-      if (origin.row - 2 in 0..7) res.add(BoardCell(origin.row - 2, origin.col))
+      if (origin.row - 1 in 0..7 && board?.getOrNull(origin.row - 1)?.getOrNull(origin.col) == null) {
+        res.add(BoardCell(origin.row - 1, origin.col))
+        if (origin.row - 2 in 0..7 && board?.getOrNull(origin.row - 2)?.getOrNull(origin.col) == null) {
+          res.add(BoardCell(origin.row - 2, origin.col))
+        }
+      }
+      if (board != null) {
+        for (dc in listOf(-1, 1)) {
+          val nr = origin.row - 1
+          val nc = origin.col + dc
+          if (nr in 0..7 && nc in 0..7) {
+            val occ = board[nr][nc]
+            if (occ != null && occ.color != moverColor) res.add(BoardCell(nr, nc))
+          }
+        }
+      }
     }
+
+    fun castRay(dr: Int, dc: Int, stepsLimit: Int) {
+      var blockersSeen = 0
+      val maxBlockers = if (profile.phaseThrough) 1 else 0
+      for (step in 1..stepsLimit.coerceIn(1, 7)) {
+        val r = origin.row + dr * step
+        val c = origin.col + dc * step
+        if (r !in 0..7 || c !in 0..7) break
+        val occ = board?.getOrNull(r)?.getOrNull(c)
+        if (occ == null) {
+          res.add(BoardCell(r, c))
+        } else {
+          if (occ.color != moverColor) res.add(BoardCell(r, c))
+          if (blockersSeen < maxBlockers) {
+            blockersSeen++
+          } else {
+            break
+          }
+        }
+      }
+    }
+
     val dirs = mutableListOf<Pair<Int, Int>>()
     if (profile.slideOrthogonal) dirs.addAll(listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1))
     if (profile.slideDiagonal) dirs.addAll(listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1))
     val maxSteps = profile.maxSlideSteps.coerceIn(1, 7)
-    for ((dr, dc) in dirs) {
-      for (step in 1..maxSteps) {
-        val r = origin.row + dr * step
-        val c = origin.col + dc * step
-        if (r in 0..7 && c in 0..7) res.add(BoardCell(r, c))
-      }
-    }
+    for ((dr, dc) in dirs) castRay(dr, dc, maxSteps)
     for (ray in profile.customRays) {
       if (ray.dr == 0 && ray.dc == 0) continue
-      for (step in 1..ray.maxSteps.coerceIn(1, 7)) {
-        val r = origin.row + ray.dr * step
-        val c = origin.col + ray.dc * step
-        if (r in 0..7 && c in 0..7) res.add(BoardCell(r, c))
+      castRay(ray.dr, ray.dc, ray.maxSteps)
+    }
+
+    if (profile.cannonHopper) {
+      val ortho = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+      for ((dr, dc) in ortho) {
+        var jumpedScreen = false
+        for (step in 1..maxSteps) {
+          val r = origin.row + dr * step
+          val c = origin.col + dc * step
+          if (r !in 0..7 || c !in 0..7) break
+          val occ = board?.getOrNull(r)?.getOrNull(c)
+          if (!jumpedScreen) {
+            if (occ == null) res.add(BoardCell(r, c))
+            else jumpedScreen = true
+          } else if (occ != null) {
+            if (occ.color != moverColor) res.add(BoardCell(r, c))
+            break
+          }
+        }
       }
     }
     return res
@@ -967,6 +1097,84 @@ object AbilityTargetingRules {
         }
       }
 
+      TimelineSkillKind.SNIPE -> {
+        val maxDist = skillClip.rangeSteps.coerceIn(1, 7)
+        for (r in board.indices) {
+          for (c in board[r].indices) {
+            val p = board[r][c] ?: continue
+            if (p.color == casterColor || p.type == PieceType.BARRICADE || p.type == PieceType.WALL || p.type == PieceType.GATE) continue
+            val isRoyal = p.type == PieceType.QUEEN || p.type == PieceType.KING
+            val dist = maxOf(abs(r - casterCell.row), abs(c - casterCell.col))
+            if (!isRoyal && dist in 1..maxDist) res.add(BoardCell(r, c))
+          }
+        }
+      }
+
+      TimelineSkillKind.BLINK_KILL -> {
+        val maxDist = skillClip.rangeSteps.coerceIn(1, 4)
+        for (r in board.indices) {
+          for (c in board[r].indices) {
+            val p = board[r][c] ?: continue
+            if (p.color == casterColor || p.type == PieceType.BARRICADE || p.type == PieceType.WALL || p.type == PieceType.GATE) continue
+            val isRoyal = p.type == PieceType.QUEEN || p.type == PieceType.KING
+            val dist = maxOf(abs(r - casterCell.row), abs(c - casterCell.col))
+            if (!isRoyal && dist in 1..maxDist) res.add(BoardCell(r, c))
+          }
+        }
+      }
+
+      TimelineSkillKind.RALLY -> {
+        for (r in board.indices) {
+          for (c in board[r].indices) {
+            val p = board[r][c] ?: continue
+            if (p.color == casterColor && p.type != PieceType.BARRICADE && p.type != PieceType.WALL && p.type != PieceType.GATE) {
+              res.add(BoardCell(r, c))
+            }
+          }
+        }
+      }
+
+      TimelineSkillKind.SHATTER -> {
+        for (r in board.indices) {
+          for (c in board[r].indices) {
+            val p = board[r][c] ?: continue
+            if (p.color != casterColor && p.type != PieceType.KING) {
+              res.add(BoardCell(r, c))
+            }
+          }
+        }
+      }
+
+      TimelineSkillKind.RECALL -> {
+        val hasAdjEmpty =
+          (-1..1).any { dr ->
+            (-1..1).any { dc ->
+              if (dr == 0 && dc == 0) false
+              else {
+                val nr = casterCell.row + dr
+                val nc = casterCell.col + dc
+                nr in board.indices && nc in board[nr].indices && board[nr][nc] == null
+              }
+            }
+          }
+        if (hasAdjEmpty) {
+          for (r in board.indices) {
+            for (c in board[r].indices) {
+              val cell = BoardCell(r, c)
+              if (cell == casterCell) continue
+              val p = board[r][c] ?: continue
+              if (p.color == casterColor && p.type != PieceType.KING && p.type != PieceType.BARRICADE && p.type != PieceType.WALL && p.type != PieceType.GATE) {
+                res.add(cell)
+              }
+            }
+          }
+        }
+      }
+
+      TimelineSkillKind.METEOR,
+      TimelineSkillKind.VORTEX,
+      TimelineSkillKind.SHOCKWAVE,
+      TimelineSkillKind.EXECUTE,
       TimelineSkillKind.SMITE,
       TimelineSkillKind.CHAIN,
       TimelineSkillKind.ELIMINATION,
@@ -1000,7 +1208,11 @@ object AbilityTargetingRules {
         TimelineSkillKind.SHIELD,
         TimelineSkillKind.FREEZE,
         TimelineSkillKind.CLEANSE,
-        TimelineSkillKind.CLONE -> primary.targetCount.coerceIn(1, 3)
+        TimelineSkillKind.CLONE,
+        TimelineSkillKind.RALLY,
+        TimelineSkillKind.SHATTER,
+        TimelineSkillKind.EXECUTE,
+        TimelineSkillKind.SNIPE -> primary.targetCount.coerceIn(1, 4)
         TimelineSkillKind.SWAP,
         TimelineSkillKind.TELEPORT,
         TimelineSkillKind.DASH,
@@ -1009,7 +1221,12 @@ object AbilityTargetingRules {
         TimelineSkillKind.SMITE,
         TimelineSkillKind.CONVERT,
         TimelineSkillKind.REVIVE,
-        TimelineSkillKind.CHAIN -> 1
+        TimelineSkillKind.CHAIN,
+        TimelineSkillKind.METEOR,
+        TimelineSkillKind.BLINK_KILL,
+        TimelineSkillKind.VORTEX,
+        TimelineSkillKind.SHOCKWAVE,
+        TimelineSkillKind.RECALL -> 1
         null -> ability.selectCount.coerceIn(1, 6)
       }
     return raw.coerceAtMost(validPoolSize.coerceAtLeast(1))

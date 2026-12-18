@@ -46,11 +46,12 @@ object ChessCodeCompiler {
 
   fun compile(source: String, existingId: String = UUID.randomUUID().toString()): CompiledChessCode {
     val lines = source.split('\n')
-    var name = "Coded Skill"
+    var name = "Coded Script"
     var cooldown = 2
     var condition = AbilityCondition.TARGET
     var randomCount = 2
     var targetTypeHint: AdaptationTargetType? = null
+    var focusModeHint: CodingFocusMode? = null
     var defaultTargetAlly = false
     var defaultRangeSteps = 3
     var explicitShake: Boolean? = null
@@ -61,10 +62,16 @@ object ChessCodeCompiler {
     var slideDiag = false
     var knightLeaps = false
     var pawnForward = false
+    var camelLeaps = false
+    var zebraLeaps = false
+    var giraffeLeaps = false
+    var elephantLeaps = false
+    var dabbabaLeaps = false
+    var cannonHopper = false
+    var phaseThrough = false
     var maxSlide = 1
     var hasMovement = false
 
-    val generatedParts = mutableListOf<CustomPiecePart>()
     val clips = mutableListOf<TimelineClip>()
     val diagnostics = mutableListOf<CodeDiagnostic>()
     var cursorMs = 0
@@ -77,33 +84,20 @@ object ChessCodeCompiler {
       return d.coerceIn(30, MAX_SECONDS_MS)
     }
 
-    lines.forEachIndexed { index, rawLine ->
-      val lineNum = index + 1
-      val stripped = rawLine.substringBefore("#").substringBefore("//").trim().trimEnd(';')
-      if (stripped.isEmpty()) return@forEachIndexed
-
-      var tokens = stripped.split(Regex("\\s+")).filter { it.isNotEmpty() }
-      if (tokens.isEmpty()) return@forEachIndexed
-
-      // Support `@<time> <command...>` inline timestamp prefix
-      if (tokens[0].startsWith("@")) {
-        val timePart = tokens[0].removePrefix("@")
-        val ms = parseTimeMs(timePart)
-        if (ms == null) {
-          diagnostics.add(CodeDiagnostic(lineNum, "Invalid timestamp '${tokens[0]}' (use 0-999ms or 0-9999s)"))
-          return@forEachIndexed
-        }
-        cursorMs = ms.coerceIn(0, MAX_SECONDS_MS)
-        tokens = tokens.drop(1)
-        if (tokens.isEmpty()) {
-          commandCount++
-          return@forEachIndexed
-        }
-      }
-
+    fun executeCommand(lineNum: Int, tokens: List<String>) {
+      if (tokens.isEmpty()) return
       commandCount++
       val cmd = tokens[0].lowercase()
       when (cmd) {
+        "craft" -> {
+          val parsed = ChessCodeManual.parseFocusMode(tokens.getOrNull(1))
+          if (parsed == null) {
+            diagnostics.add(CodeDiagnostic(lineNum, "craft expects skill or movement"))
+          } else {
+            focusModeHint = parsed
+          }
+        }
+
         "name" -> {
           val label = tokens.drop(1).joinToString(" ").trim()
           if (label.isEmpty()) {
@@ -203,99 +197,24 @@ object ChessCodeCompiler {
           }
         }
 
-        "form" -> {
-          val preset = tokens.getOrNull(1)?.lowercase()
-          if (preset.isNullOrEmpty()) {
-            diagnostics.add(CodeDiagnostic(lineNum, "form expects blade, crown, tower, orb, prism, or titan"))
+        "loop",
+        "repeat" -> {
+          val count = tokens.getOrNull(1)?.toIntOrNull()?.coerceIn(2, 4)
+          val inner = tokens.drop(2)
+          if (count == null || inner.isEmpty()) {
+            diagnostics.add(CodeDiagnostic(lineNum, "loop expects <2..4> <command...> (e.g. loop 3 vfx pop gold)"))
+          } else if (inner[0].equals("loop", true) || inner[0].equals("repeat", true)) {
+            diagnostics.add(CodeDiagnostic(lineNum, "Nested loops are not supported"))
           } else {
-            val hueTok = tokens.getOrNull(2)
-            val hueArg = if (hueTok != null) ChessCodeManual.parseHue(hueTok, AbilityAccentHue.GOLD).argb else null
-            generatedParts.clear()
-            generatedParts.addAll(ChessCodeManual.buildPresetFormParts(preset, hueArg))
+            repeat(count) {
+              executeCommand(lineNum, inner)
+            }
           }
         }
 
+        "form",
         "part" -> {
-          val shape = tokens.getOrNull(1)?.lowercase()
-          val x = tokens.getOrNull(2)?.toFloatOrNull()?.coerceIn(4f, 96f)
-          val y = tokens.getOrNull(3)?.toFloatOrNull()?.coerceIn(4f, 96f)
-          if (shape == null || x == null || y == null) {
-            diagnostics.add(CodeDiagnostic(lineNum, "part expects <diamond|circle|block> <x> <y> <size> [color]"))
-          } else {
-            when (shape) {
-              "diamond" -> {
-                val sz = (tokens.getOrNull(4)?.toFloatOrNull() ?: 16f).coerceIn(4f, 45f)
-                val hueTok = tokens.getOrNull(5)
-                val col = hueTok?.let { ChessCodeManual.parseHue(it, AbilityAccentHue.GOLD).argb }
-                generatedParts.add(
-                  CustomPiecePart(
-                    id = "code_part_${generatedParts.size}",
-                    name = "Diamond",
-                    tool = BuilderTool.STRAIGHT,
-                    points =
-                      listOf(
-                        NormalizedPoint(x, (y - sz).coerceIn(2f, 98f)),
-                        NormalizedPoint((x + sz).coerceIn(2f, 98f), y),
-                        NormalizedPoint(x, (y + sz).coerceIn(2f, 98f)),
-                        NormalizedPoint((x - sz).coerceIn(2f, 98f), y),
-                      ),
-                    fillRole = if (col != null) PartFillRole.ACCENT_GOLD else PartFillRole.PRIMARY_BODY,
-                    customColorArgb = col,
-                    filled = true,
-                    closed = true,
-                    mirrored = false,
-                  )
-                )
-              }
-
-              "circle",
-              "orb" -> {
-                val r = (tokens.getOrNull(4)?.toFloatOrNull() ?: 12f).coerceIn(3f, 45f)
-                val hueTok = tokens.getOrNull(5)
-                val col = hueTok?.let { ChessCodeManual.parseHue(it, AbilityAccentHue.CYAN).argb }
-                generatedParts.add(
-                  CustomPiecePart(
-                    id = "code_part_${generatedParts.size}",
-                    name = "Circle",
-                    tool = BuilderTool.CIRCLE,
-                    points = listOf(NormalizedPoint(x, y), NormalizedPoint((x + r).coerceIn(2f, 98f), y)),
-                    fillRole = if (col != null) PartFillRole.ACCENT_GOLD else PartFillRole.PRIMARY_BODY,
-                    customColorArgb = col,
-                    filled = true,
-                    closed = true,
-                    mirrored = false,
-                  )
-                )
-              }
-
-              "block",
-              "rect" -> {
-                val w = (tokens.getOrNull(4)?.toFloatOrNull() ?: 36f).coerceIn(4f, 90f)
-                val h = (tokens.getOrNull(5)?.toFloatOrNull() ?: 12f).coerceIn(4f, 90f)
-                val hueTok = tokens.getOrNull(6) ?: tokens.getOrNull(5)?.takeIf { it.toFloatOrNull() == null }
-                val col = hueTok?.let { ChessCodeManual.parseHue(it, AbilityAccentHue.GOLD).argb }
-                generatedParts.add(
-                  CustomPiecePart(
-                    id = "code_part_${generatedParts.size}",
-                    name = "Block",
-                    tool = BuilderTool.BLOCK,
-                    points =
-                      listOf(
-                        NormalizedPoint((x - w * 0.5f).coerceIn(2f, 98f), (y - h * 0.5f).coerceIn(2f, 98f)),
-                        NormalizedPoint((x + w * 0.5f).coerceIn(2f, 98f), (y + h * 0.5f).coerceIn(2f, 98f)),
-                      ),
-                    fillRole = if (col != null) PartFillRole.ACCENT_GOLD else PartFillRole.PRIMARY_BODY,
-                    customColorArgb = col,
-                    filled = true,
-                    closed = true,
-                    mirrored = false,
-                  )
-                )
-              }
-
-              else -> diagnostics.add(CodeDiagnostic(lineNum, "Unknown part shape '$shape' (use diamond, circle, block)"))
-            }
-          }
+          diagnostics.add(CodeDiagnostic(lineNum, "Piece modeling moved to Models tab; Coding supports Skill & Movement making"))
         }
 
         "move" -> {
@@ -353,9 +272,64 @@ object ChessCodeCompiler {
               hasMovement = true
               pawnForward = true
             }
+            "camel" -> {
+              hasMovement = true
+              camelLeaps = true
+            }
+            "zebra" -> {
+              hasMovement = true
+              zebraLeaps = true
+            }
+            "giraffe" -> {
+              hasMovement = true
+              giraffeLeaps = true
+            }
+            "elephant",
+            "alfil" -> {
+              hasMovement = true
+              elephantLeaps = true
+            }
+            "dabbaba" -> {
+              hasMovement = true
+              dabbabaLeaps = true
+            }
+            "hopper",
+            "cannon" -> {
+              hasMovement = true
+              cannonHopper = true
+              val explicitRange = tokens.getOrNull(2)?.toIntOrNull()?.coerceIn(1, 7)
+              if (explicitRange != null) {
+                maxSlide = maxOf(maxSlide, explicitRange)
+              } else if (!slideOrtho && !slideDiag) {
+                maxSlide = maxOf(maxSlide, 7)
+              }
+            }
+            "phase",
+            "ghost" -> {
+              hasMovement = true
+              phaseThrough = true
+            }
+            "charge" -> {
+              val len = (tokens.getOrNull(2)?.toIntOrNull() ?: 5).coerceIn(1, 7)
+              hasMovement = true
+              customRays.add(CustomRay(-1, 0, len))
+            }
+            "retreat" -> {
+              val len = (tokens.getOrNull(2)?.toIntOrNull() ?: 3).coerceIn(1, 7)
+              hasMovement = true
+              customRays.add(CustomRay(1, 0, len))
+            }
+            "flank",
+            "strafe" -> {
+              val len = (tokens.getOrNull(2)?.toIntOrNull() ?: 4).coerceIn(1, 7)
+              hasMovement = true
+              customRays.add(CustomRay(0, -1, len))
+              customRays.add(CustomRay(0, 1, len))
+            }
             "step",
             "jump",
-            "leap" -> {
+            "leap",
+            "hop" -> {
               val dr = tokens.getOrNull(2)?.toIntOrNull()
               val dc = tokens.getOrNull(3)?.toIntOrNull()
               if (dr == null || dc == null || (dr == 0 && dc == 0)) {
@@ -363,6 +337,34 @@ object ChessCodeCompiler {
               } else {
                 hasMovement = true
                 steps.add(GridOffset(dr.coerceIn(-6, 6), dc.coerceIn(-6, 6)))
+              }
+            }
+            "mirror" -> {
+              val dr = tokens.getOrNull(2)?.toIntOrNull()
+              val dc = tokens.getOrNull(3)?.toIntOrNull()
+              if (dr == null || dc == null || (dr == 0 && dc == 0)) {
+                diagnostics.add(CodeDiagnostic(lineNum, "move mirror expects <dr> <dc> (non-zero)"))
+              } else {
+                hasMovement = true
+                val cdr = dr.coerceIn(-6, 6)
+                val cdc = dc.coerceIn(-6, 6)
+                steps.add(GridOffset(cdr, cdc))
+                steps.add(GridOffset(cdr, -cdc))
+              }
+            }
+            "quad" -> {
+              val dr = tokens.getOrNull(2)?.toIntOrNull()
+              val dc = tokens.getOrNull(3)?.toIntOrNull()
+              if (dr == null || dc == null || (dr == 0 && dc == 0)) {
+                diagnostics.add(CodeDiagnostic(lineNum, "move quad expects <dr> <dc> (non-zero)"))
+              } else {
+                hasMovement = true
+                val cdr = dr.coerceIn(-6, 6)
+                val cdc = dc.coerceIn(-6, 6)
+                steps.add(GridOffset(cdr, cdc))
+                steps.add(GridOffset(cdr, -cdc))
+                steps.add(GridOffset(-cdr, cdc))
+                steps.add(GridOffset(-cdr, -cdc))
               }
             }
             "ray" -> {
@@ -688,6 +690,158 @@ object ChessCodeCompiler {
               cursorMs = (cursorMs + 280).coerceIn(0, MAX_SECONDS_MS)
             }
 
+            "snipe" -> {
+              val range = (rest.firstOrNull()?.toIntOrNull() ?: 6).coerceIn(1, 7)
+              val count = (rest.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 4)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.SNIPE,
+                  startMs = cursorMs,
+                  durationMs = takeDur(340),
+                  rangeSteps = range,
+                  targetCount = count,
+                  accentHue = AbilityAccentHue.CYAN,
+                )
+              )
+              cursorMs = (cursorMs + 260).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "meteor" -> {
+              val radius = (rest.firstOrNull()?.toIntOrNull() ?: 1).coerceIn(1, 2)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.METEOR,
+                  startMs = cursorMs,
+                  durationMs = takeDur(400),
+                  rangeSteps = radius,
+                  accentHue = AbilityAccentHue.ORANGE,
+                )
+              )
+              cursorMs = (cursorMs + 300).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "blink_kill",
+            "assassinate" -> {
+              val range = (rest.firstOrNull()?.toIntOrNull() ?: 3).coerceIn(1, 4)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.BLINK_KILL,
+                  startMs = cursorMs,
+                  durationMs = takeDur(340),
+                  rangeSteps = range,
+                  accentHue = AbilityAccentHue.CRIMSON,
+                )
+              )
+              cursorMs = (cursorMs + 260).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "rally",
+            "inspire" -> {
+              val count = (rest.firstOrNull()?.toIntOrNull() ?: 3).coerceIn(1, 4)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.RALLY,
+                  startMs = cursorMs,
+                  durationMs = takeDur(300),
+                  targetCount = count,
+                  targetAlly = true,
+                  accentHue = AbilityAccentHue.EMERALD,
+                )
+              )
+              cursorMs = (cursorMs + 240).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "shatter",
+            "break" -> {
+              val count = (rest.firstOrNull()?.toIntOrNull() ?: 2).coerceIn(1, 4)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.SHATTER,
+                  startMs = cursorMs,
+                  durationMs = takeDur(320),
+                  targetCount = count,
+                  accentHue = AbilityAccentHue.GOLD,
+                )
+              )
+              cursorMs = (cursorMs + 260).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "vortex",
+            "gravity" -> {
+              val radius = (rest.firstOrNull()?.toIntOrNull() ?: 2).coerceIn(1, 2)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.VORTEX,
+                  startMs = cursorMs,
+                  durationMs = takeDur(380),
+                  rangeSteps = radius,
+                  accentHue = AbilityAccentHue.VIOLET,
+                )
+              )
+              cursorMs = (cursorMs + 280).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "shockwave",
+            "repulse" -> {
+              val radius = (rest.firstOrNull()?.toIntOrNull() ?: 1).coerceIn(1, 2)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.SHOCKWAVE,
+                  startMs = cursorMs,
+                  durationMs = takeDur(340),
+                  rangeSteps = radius,
+                  accentHue = AbilityAccentHue.BLUE,
+                )
+              )
+              cursorMs = (cursorMs + 260).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "execute",
+            "pierce" -> {
+              val count = (rest.firstOrNull()?.toIntOrNull() ?: 1).coerceIn(1, 3)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.EXECUTE,
+                  startMs = cursorMs,
+                  durationMs = takeDur(340),
+                  targetCount = count,
+                  accentHue = AbilityAccentHue.CRIMSON,
+                )
+              )
+              cursorMs = (cursorMs + 260).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "recall" -> {
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.SKILL,
+                  skillKind = TimelineSkillKind.RECALL,
+                  startMs = cursorMs,
+                  durationMs = takeDur(320),
+                  targetAlly = true,
+                  accentHue = AbilityAccentHue.CYAN,
+                )
+              )
+              cursorMs = (cursorMs + 240).coerceIn(0, MAX_SECONDS_MS)
+            }
+
             else -> diagnostics.add(CodeDiagnostic(lineNum, "Unknown skill '$kind'"))
           }
         }
@@ -853,6 +1007,109 @@ object ChessCodeCompiler {
               cursorMs = (cursorMs + 120).coerceIn(0, MAX_SECONDS_MS)
             }
 
+            "slash",
+            "cut" -> {
+              val hue = ChessCodeManual.parseHue(rest.firstOrNull(), AbilityAccentHue.CRIMSON)
+              val nums = rest.filterNot { isExplicitTimeToken(it) }.mapNotNull { it.toIntOrNull() }
+              val multi = (nums.firstOrNull { it in 1..6 } ?: 2).coerceIn(1, 6)
+              val durMs = takeDur(extractDurationMs(rest, 420, bareThreshold = 40))
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.EFFECT,
+                  effectKind = TimelineEffectKind.SLASH,
+                  startMs = cursorMs,
+                  durationMs = durMs,
+                  multiple = multi,
+                  accentHue = hue,
+                )
+              )
+              cursorMs = (cursorMs + 120).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "lightning",
+            "bolt" -> {
+              val hue = ChessCodeManual.parseHue(rest.firstOrNull(), AbilityAccentHue.CYAN)
+              val nums = rest.filterNot { isExplicitTimeToken(it) }.mapNotNull { it.toIntOrNull() }
+              val multi = (nums.firstOrNull { it in 1..6 } ?: 3).coerceIn(1, 6)
+              val durMs = takeDur(extractDurationMs(rest, 460, bareThreshold = 40))
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.EFFECT,
+                  effectKind = TimelineEffectKind.LIGHTNING,
+                  startMs = cursorMs,
+                  durationMs = durMs,
+                  multiple = multi,
+                  accentHue = hue,
+                )
+              )
+              cursorMs = (cursorMs + 130).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "vortex",
+            "spiral" -> {
+              val hue = ChessCodeManual.parseHue(rest.firstOrNull(), AbilityAccentHue.VIOLET)
+              val nums = rest.filterNot { isExplicitTimeToken(it) }.mapNotNull { it.toIntOrNull() }
+              val size = (nums.firstOrNull { it in 1..6 } ?: 4).coerceIn(1, 6)
+              val toSelf = rest.any { it.equals("self", true) || it.equals("true", true) }
+              val durMs = takeDur(extractDurationMs(rest, 560, bareThreshold = 40))
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.EFFECT,
+                  effectKind = TimelineEffectKind.VORTEX,
+                  startMs = cursorMs,
+                  durationMs = durMs,
+                  circleSize = size,
+                  toSelf = toSelf,
+                  toTarget = !toSelf,
+                  accentHue = hue,
+                )
+              )
+              cursorMs = (cursorMs + 140).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "meteor",
+            "comet" -> {
+              val hue = ChessCodeManual.parseHue(rest.firstOrNull(), AbilityAccentHue.ORANGE)
+              val nums = rest.filterNot { isExplicitTimeToken(it) }.mapNotNull { it.toIntOrNull() }
+              val size = (nums.firstOrNull { it in 1..6 } ?: 3).coerceIn(1, 6)
+              val durMs = takeDur(extractDurationMs(rest, 620, bareThreshold = 40))
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.EFFECT,
+                  effectKind = TimelineEffectKind.METEOR,
+                  startMs = cursorMs,
+                  durationMs = durMs,
+                  circleSize = size,
+                  accentHue = hue,
+                )
+              )
+              cursorMs = (cursorMs + 150).coerceIn(0, MAX_SECONDS_MS)
+            }
+
+            "nova",
+            "starburst" -> {
+              val hue = ChessCodeManual.parseHue(rest.firstOrNull(), AbilityAccentHue.GOLD)
+              val nums = rest.filterNot { isExplicitTimeToken(it) }.mapNotNull { it.toIntOrNull() }
+              val size = (nums.firstOrNull { it in 1..6 } ?: 4).coerceIn(1, 6)
+              val durMs = takeDur(extractDurationMs(rest, 520, bareThreshold = 40))
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.EFFECT,
+                  effectKind = TimelineEffectKind.NOVA,
+                  startMs = cursorMs,
+                  durationMs = durMs,
+                  circleSize = size,
+                  accentHue = hue,
+                )
+              )
+              cursorMs = (cursorMs + 140).coerceIn(0, MAX_SECONDS_MS)
+            }
+
             else -> diagnostics.add(CodeDiagnostic(lineNum, "Unknown vfx '$kind'"))
           }
         }
@@ -885,12 +1142,52 @@ object ChessCodeCompiler {
                 )
               )
             }
-            else -> diagnostics.add(CodeDiagnostic(lineNum, "Unknown frame '$kind' (use impact or invert)"))
+            "slash" -> {
+              val hue = ChessCodeManual.parseHue(tokens.getOrNull(2), AbilityAccentHue.CRIMSON)
+              clips.add(
+                TimelineClip(
+                  id = "code_clip_${clips.size}",
+                  category = TimelineCategory.FRAME_EFFECT,
+                  frameKind = FrameEffectKind.SLASH_FRAME,
+                  startMs = cursorMs,
+                  durationMs = takeDur(230),
+                  accentHue = hue,
+                )
+              )
+            }
+            else -> diagnostics.add(CodeDiagnostic(lineNum, "Unknown frame '$kind' (use impact, invert, or slash)"))
           }
         }
 
         else -> diagnostics.add(CodeDiagnostic(lineNum, "Unknown keyword '${tokens[0]}'"))
       }
+    }
+
+    lines.forEachIndexed { index, rawLine ->
+      val lineNum = index + 1
+      val stripped = rawLine.substringBefore("#").substringBefore("//").trim().trimEnd(';')
+      if (stripped.isEmpty()) return@forEachIndexed
+
+      var tokens = stripped.split(Regex("\\s+")).filter { it.isNotEmpty() }
+      if (tokens.isEmpty()) return@forEachIndexed
+
+      // Support `@<time> <command...>` inline timestamp prefix
+      if (tokens[0].startsWith("@")) {
+        val timePart = tokens[0].removePrefix("@")
+        val ms = parseTimeMs(timePart)
+        if (ms == null) {
+          diagnostics.add(CodeDiagnostic(lineNum, "Invalid timestamp '${tokens[0]}' (use 0-999ms or 0-9999s)"))
+          return@forEachIndexed
+        }
+        cursorMs = ms.coerceIn(0, MAX_SECONDS_MS)
+        tokens = tokens.drop(1)
+        if (tokens.isEmpty()) {
+          commandCount++
+          return@forEachIndexed
+        }
+      }
+
+      executeCommand(lineNum, tokens)
     }
 
     val movementProfile =
@@ -902,13 +1199,32 @@ object ChessCodeCompiler {
         pawnForward = pawnForward,
         maxSlideSteps = maxSlide.coerceIn(1, 7),
         customRays = customRays.toList(),
+        camelLeaps = camelLeaps,
+        zebraLeaps = zebraLeaps,
+        giraffeLeaps = giraffeLeaps,
+        elephantLeaps = elephantLeaps,
+        dabbabaLeaps = dabbabaLeaps,
+        cannonHopper = cannonHopper,
+        phaseThrough = phaseThrough,
       )
 
     val sortedClips = clips.sortedBy { it.startMs }
-    val hasImpact = sortedClips.any { it.category == TimelineCategory.FRAME_EFFECT && it.frameKind == FrameEffectKind.IMPACT_FRAME }
+    val hasImpact =
+      sortedClips.any {
+        it.category == TimelineCategory.FRAME_EFFECT &&
+          (it.frameKind == FrameEffectKind.IMPACT_FRAME || it.frameKind == FrameEffectKind.SLASH_FRAME)
+      }
     val hasInvert = sortedClips.any { it.category == TimelineCategory.FRAME_EFFECT && it.frameKind == FrameEffectKind.INVERT }
     val primaryHue = sortedClips.lastOrNull()?.accentHue ?: AbilityAccentHue.CYAN
     val firstElim = sortedClips.firstOrNull { it.skillKind == TimelineSkillKind.ELIMINATION }
+
+    val resolvedFocusMode =
+      focusModeHint
+        ?: if (hasMovement && sortedClips.none { it.category == TimelineCategory.SKILL }) {
+          CodingFocusMode.MOVEMENT
+        } else {
+          CodingFocusMode.SKILL
+        }
 
     val compiledAbility =
       CustomAbility(
@@ -936,7 +1252,7 @@ object ChessCodeCompiler {
       diagnostics = diagnostics,
       commandCount = commandCount,
       targetTypeHint = targetTypeHint,
-      generatedParts = generatedParts.toList(),
+      focusModeHint = resolvedFocusMode,
     )
   }
 }

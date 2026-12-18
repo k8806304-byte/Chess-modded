@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.studio.AdaptationTargetType
 import com.example.studio.ChessCodeManual
+import com.example.studio.CodingFocusMode
 import com.example.studio.CustomAbility
 import com.example.studio.CustomMovementProfile
 import com.example.studio.CustomPieceModel
@@ -82,6 +83,7 @@ fun OwnThingsScreen(
   draftAbility: CustomAbility,
   ownedAbilities: List<CustomAbility>,
   codingDraftCode: String = ChessCodeManual.defaultStarterCode,
+  codingFocusMode: CodingFocusMode = CodingFocusMode.SKILL,
   codingTargetType: AdaptationTargetType = AdaptationTargetType.ALL,
   universalAdaptations: List<UniversalCodeAdaptation> = emptyList(),
   onSelectTab: (StudioTab) -> Unit,
@@ -96,6 +98,7 @@ fun OwnThingsScreen(
   onEditOwnedAbility: (CustomAbility) -> Unit,
   onDeleteOwnedAbility: (String) -> Unit,
   onUpdateCodingDraft: (String) -> Unit = {},
+  onSelectCodingFocusMode: (CodingFocusMode) -> Unit = {},
   onSelectCodingTargetType: (AdaptationTargetType) -> Unit = {},
   onSaveUniversalAdaptation: (String, AdaptationTargetType) -> Unit = { _, _ -> },
   onToggleUniversalAdaptation: (String) -> Unit = {},
@@ -231,9 +234,10 @@ fun OwnThingsScreen(
           StudioTab.CODING ->
             CodingStudioPanel(
               draftCode = codingDraftCode,
+              focusMode = codingFocusMode,
               targetType = codingTargetType,
-              customModels = models,
               universalAdaptations = universalAdaptations,
+              onSelectFocusMode = onSelectCodingFocusMode,
               onUpdateCode = onUpdateCodingDraft,
               onSaveAdaptation = onSaveUniversalAdaptation,
               onToggleAdaptation = onToggleUniversalAdaptation,

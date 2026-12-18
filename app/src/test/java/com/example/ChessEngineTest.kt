@@ -2234,46 +2234,53 @@ class ChessEngineTest {
   }
 
   @Test
-  fun codingStudio_inCodeTiming0To999MsAnd0To9999Sec_andOver43Commands() {
-    // Prior 23 + 20+ new adaptation codes >= 43 documented commands
-    assertTrue(com.example.studio.ChessCodeManual.entries.size >= 43)
+  fun codingStudio_inCodeTiming0To999MsAnd0To9999Sec_and77CommandsWithoutModeling() {
+    // 77 documented commands (over 20+ new skill, movement, loop, VFX, and frame commands)
+    assertTrue(com.example.studio.ChessCodeManual.entries.size >= 70)
+    assertTrue(com.example.studio.ChessCodeManual.entries.none { it.category == "Form" })
 
     val script =
       """
+        craft skill
         name Chrono Tempest
         adapt knight
         cooldown 2
         mode target
-        form crown cyan
-        part diamond 50 30 14 gold
         move omni 3
         move ray -1 2 3
         at 500ms
+        frame slash crimson
         dur 750ms
-        vfx aura gold 3 self
-        @2.5s vfx ray cyan 4
+        vfx lightning cyan 3
+        loop 2 vfx slash gold 2
+        @2.5s vfx meteor orange 4
         @10s skill chain 3
         at 9999s
-        vfx pop white 2
+        vfx nova white 2
       """.trimIndent()
     val compiled = com.example.studio.ChessCodeCompiler.compile(script)
     assertTrue(compiled.diagnostics.toString(), compiled.isValid)
+    assertEquals(com.example.studio.CodingFocusMode.SKILL, compiled.focusModeHint)
     assertEquals(com.example.studio.AdaptationTargetType.KNIGHT, compiled.targetTypeHint)
-    assertTrue(compiled.generatedParts.size >= 3)
     assertTrue(compiled.movement.slideOrthogonal)
     assertTrue(compiled.movement.slideDiagonal)
     assertEquals(1, compiled.movement.customRays.size)
 
-    val aura = compiled.ability.timelineClips.first { it.effectKind == com.example.studio.TimelineEffectKind.AURA }
-    assertEquals(500, aura.startMs)
-    assertEquals(750, aura.durationMs)
+    val lightning = compiled.ability.timelineClips.first { it.effectKind == com.example.studio.TimelineEffectKind.LIGHTNING }
+    assertEquals(500, lightning.startMs)
+    assertEquals(750, lightning.durationMs)
+    assertEquals(2, compiled.ability.timelineClips.count { it.effectKind == com.example.studio.TimelineEffectKind.SLASH })
 
     val chain = compiled.ability.timelineClips.first { it.skillKind == TimelineSkillKind.CHAIN }
     assertEquals(10_000, chain.startMs)
 
-    val latePop = compiled.ability.timelineClips.first { it.effectKind == com.example.studio.TimelineEffectKind.POP }
-    assertEquals(9_999_000, latePop.startMs)
+    val lateNova = compiled.ability.timelineClips.first { it.effectKind == com.example.studio.TimelineEffectKind.NOVA }
+    assertEquals(9_999_000, lateNova.startMs)
     assertTrue(compiled.ability.totalTimelineMs >= 9_999_000)
+
+    // Modeling (`form` / `part`) is removed from Coding and emits a diagnostic
+    val legacyForm = com.example.studio.ChessCodeCompiler.compile("form crown gold\npart diamond 50 30 14 gold")
+    assertFalse(legacyForm.diagnostics.isEmpty())
 
     // Invalid >999ms literal triggers diagnostic
     val bad = com.example.studio.ChessCodeCompiler.compile("at 1500ms\nskill elim 1")
@@ -2281,130 +2288,219 @@ class ChessEngineTest {
   }
 
   @Test
-  fun codingStudio_pureCodeSynthesisAndAdaptationSkills_executeWithoutPreloadedAssets() {
+  fun codingStudio_skillAndMovementModes_newMovementAndSkillCodesExecuteCleanly() {
     val vm = ChessViewModel()
     vm.setEarlyAccessEnabled(true)
     assertTrue(vm.uiState.value.customModels.isEmpty())
 
-    // 1. Writing `form` + `move ray` + `adapt` in code synthesizes a CustomPieceModel with zero preloaded models
-    val code =
+    // 1. Focus mode switching preserves separate Skill Making & Movement Making drafts
+    vm.selectCodingFocusMode(com.example.studio.CodingFocusMode.SKILL)
+    vm.updateCodingDraft("craft skill\nname Custom Skill\nskill snipe 5")
+    vm.selectCodingFocusMode(com.example.studio.CodingFocusMode.MOVEMENT)
+    assertEquals(com.example.studio.CodingFocusMode.MOVEMENT, vm.uiState.value.codingFocusMode)
+    val moveCode =
       """
-        name Code Forge
+        craft movement
+        name Hopper Vanguard
         adapt pawn
-        cooldown 1
-        mode target
-        form blade gold
-        move ray -2 1 2
-        at 0ms
-        vfx ray cyan 4 500ms
-        skill chain 2
+        move ortho 4
+        move hopper
+        move camel
+        move zebra
+        move phase
+        move mirror -1 2
       """.trimIndent()
-    vm.saveUniversalAdaptation(code, com.example.studio.AdaptationTargetType.ALL)
+    vm.updateCodingDraft(moveCode)
+    vm.selectCodingFocusMode(com.example.studio.CodingFocusMode.SKILL)
+    assertTrue(vm.uiState.value.codingDraftCode.contains("skill snipe 5"))
+    vm.selectCodingFocusMode(com.example.studio.CodingFocusMode.MOVEMENT)
+    assertTrue(vm.uiState.value.codingDraftCode.contains("move hopper"))
+
+    // 2. Saving a Movement adaptation does NOT create CustomPieceModels and applies leaps/hopper/mirror to Pawns
+    vm.saveUniversalAdaptation(moveCode, com.example.studio.AdaptationTargetType.ALL)
     val ad = vm.uiState.value.universalAdaptations.single()
-    assertEquals(com.example.studio.AdaptationTargetType.PAWN, ad.targetType) // overridden by `adapt pawn`
-    assertEquals(1, vm.uiState.value.customModels.size)
-    assertTrue(vm.uiState.value.customModels.single().parts.isNotEmpty())
+    assertEquals(com.example.studio.CodingFocusMode.MOVEMENT, ad.focusMode)
+    assertEquals(com.example.studio.AdaptationTargetType.PAWN, ad.targetType)
+    assertTrue(vm.uiState.value.customModels.isEmpty())
 
-    // White e2 pawn gains custom ray (-2, 1) * -1? Remember black vs white drSign: white moves upward (drSign = 1 -> -2, +1 = row 4, col 5)
-    vm.onCellTap(BoardCell(6, 4))
+    // White c2 pawn at (6,2) gains Camel (3,1) -> (3,3), Zebra (3,2) -> (3,4), Mirror (-1,2) -> (5,4) & (5,0)
+    vm.onCellTap(BoardCell(6, 2))
     val legal = vm.uiState.value.legalMovesForSelection.map { it.to }.toSet()
-    assertTrue(BoardCell(4, 5) in legal)
+    assertTrue(BoardCell(3, 3) in legal)
+    assertTrue(BoardCell(3, 4) in legal)
+    assertTrue(BoardCell(5, 4) in legal)
+    assertTrue(BoardCell(5, 0) in legal)
 
-    // 2. Test new adaptation skills directly in MultiplayerChessEngine: SPAWN, CONVERT, BARRIER, SMITE, CHAIN, CLEANSE
+    // 3. Test Cannon Hopper + Phase-Through preview rules on board
+    val hopperGrid = List(8) { MutableList<Piece?>(8) { null } }
+    hopperGrid[4][4] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    hopperGrid[4][2] = Piece(PieceColor.WHITE, PieceType.PAWN) // screen
+    hopperGrid[4][0] = Piece(PieceColor.BLACK, PieceType.KNIGHT) // behind screen
+    val hopperCompiled = com.example.studio.ChessCodeCompiler.compile("craft movement\nmove hopper\nmove phase\nmove range 6")
+    val previewSquares =
+      com.example.studio.OwnThingsRepository.computeMovementPreview(
+        profile = hopperCompiled.movement,
+        origin = BoardCell(4, 4),
+        board = hopperGrid.map { it.toList() },
+        moverColor = PieceColor.WHITE,
+      )
+    assertTrue(BoardCell(4, 0) in previewSquares)
+
+    // 4. Test new Skill Making abilities in MultiplayerChessEngine: SNIPE, METEOR, BLINK_KILL, SHATTER, EXECUTE, SHOCKWAVE, VORTEX, RALLY, RECALL
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[7][4] = Piece(PieceColor.WHITE, PieceType.KING)
     grid[6][4] = Piece(PieceColor.WHITE, PieceType.QUEEN)
+    grid[7][0] = Piece(PieceColor.WHITE, PieceType.ROOK)
     grid[0][4] = Piece(PieceColor.BLACK, PieceType.KING)
     grid[2][4] = Piece(PieceColor.BLACK, PieceType.PAWN)
-    grid[2][5] = Piece(PieceColor.BLACK, PieceType.KNIGHT)
+    grid[2][5] = Piece(PieceColor.BLACK, PieceType.BARRICADE)
     grid[3][3] = Piece(PieceColor.BLACK, PieceType.BISHOP)
+    grid[4][4] = Piece(PieceColor.BLACK, PieceType.KNIGHT)
 
     val base = MultiplayerChessEngine.initialSnapshot(GameMode.DUEL_2P, arcaneMode = false)
-    var snap =
+    val snap =
       base.copy(
         board = grid.map { it.toList() },
         snapshot2P = base.snapshot2P?.copy(board = grid.map { it.toList() }),
       )
 
-    // Execute SPAWN knight at (5,4) + BARRIER at (5,5) + CONVERT enemy at (3,3) + CHAIN 2 starting at (2,4)
-    val comboCode =
-      """
-        name Architect Combo
-        cooldown 1
-        mode target
-        skill convert
-        skill chain 2
-      """.trimIndent()
-    val compiledCombo = com.example.studio.ChessCodeCompiler.compile(comboCode)
-    val afterConvertAndChain =
+    val executeCompiled =
+      com.example.studio.ChessCodeCompiler.compile(
+        """
+          craft skill
+          name Precision Shatter
+          cooldown 1
+          mode target
+          skill shatter 1
+          skill execute 1
+          skill recall
+        """.trimIndent(),
+      )
+    val afterExec =
       MultiplayerChessEngine.executeCustomPieceAbility(
         state = snap,
         pieceCell = BoardCell(6, 4),
-        ability = compiledCombo.ability,
-        pickedTargets = listOf(BoardCell(3, 3)),
+        ability = executeCompiled.ability,
+        pickedTargets = listOf(BoardCell(2, 5), BoardCell(3, 3), BoardCell(7, 0)),
         allowUniversal = true,
       )!!
-    assertEquals(PieceColor.WHITE, afterConvertAndChain.board[3][3]?.color)
-    assertEquals(PieceType.BISHOP, afterConvertAndChain.board[3][3]?.type)
-    // Chain bounced to 2 nearby black non-royals ((2,4) & (2,5))
-    assertNull(afterConvertAndChain.board[2][4])
-    assertNull(afterConvertAndChain.board[2][5])
+    assertNull(afterExec.board[2][5]) // barricade shattered
+    assertNull(afterExec.board[3][3]) // bishop executed
+    assertNull(afterExec.board[7][0]) // rook recalled next to queen
 
-    val spawnCode =
+    val blinkCompiled =
       com.example.studio.ChessCodeCompiler.compile(
         """
-          name Fortify Spawn
+          craft skill
+          name Blink Assault
           cooldown 0
-          skill spawn rook 1
-          skill barrier 1
-        """.trimIndent()
+          mode target
+          skill blink_kill 4
+        """.trimIndent(),
       )
-    val afterSpawn =
+    val afterBlink =
       MultiplayerChessEngine.executeCustomPieceAbility(
-        state = afterConvertAndChain,
+        state = afterExec,
         pieceCell = BoardCell(6, 4),
-        ability = spawnCode.ability,
-        pickedTargets = listOf(BoardCell(5, 4)),
+        ability = blinkCompiled.ability,
+        pickedTargets = listOf(BoardCell(4, 4)),
         allowUniversal = true,
       )!!
-    assertEquals(Piece(PieceColor.WHITE, PieceType.ROOK), afterSpawn.board[5][4])
-    assertTrue(afterSpawn.board.flatten().any { it?.type == PieceType.BARRICADE })
+    assertNull(afterBlink.board[6][4])
+    assertEquals(Piece(PieceColor.WHITE, PieceType.QUEEN), afterBlink.board[4][4])
   }
 
   @Test
-  fun codingStudio_autoGuide_predictsByLettersAcrossCommandsArgsAndTimestamps() {
-    // 1. Typing "mo" -> "mode target", and typing "mov" -> "move ortho 4"
-    val mo = com.example.studio.ChessCodeAutoGuide.predict("mo", 2)!!
-    assertEquals("de target", mo.ghostSuffix)
-    assertEquals("mode target", mo.fullLineCompletion)
-    val mov = com.example.studio.ChessCodeAutoGuide.predict("mov", 3)!!
-    assertEquals("e ortho 4", mov.ghostSuffix)
-    assertEquals("move ortho 4", mov.fullLineCompletion)
+  fun codingStudio_autoGuide_predictsByLettersAcrossCommandsArgsAndFocusModes() {
+    // 1. Typing "cr" -> "craft skill", and "mo" -> "move ortho 4" when in MOVEMENT focus
+    val cr = com.example.studio.ChessCodeAutoGuide.predict("cr", 2)!!
+    assertEquals("aft skill", cr.ghostSuffix)
+    assertEquals("craft skill", cr.fullLineCompletion)
+    val movFocus = com.example.studio.ChessCodeAutoGuide.predict("mo", 2, focusMode = com.example.studio.CodingFocusMode.MOVEMENT)!!
+    assertTrue(movFocus.fullLineCompletion.startsWith("move"))
 
-    // 2. Typing "skill sp" -> predicts "awn" / "skill spawn"
-    val sp = com.example.studio.ChessCodeAutoGuide.predict("skill sp", 8)!!
-    assertTrue(sp.ghostSuffix.startsWith("awn"))
-    assertTrue(sp.fullLineCompletion.startsWith("skill spawn"))
+    // 2. Typing new movement & skill keywords
+    val cam = com.example.studio.ChessCodeAutoGuide.predict("move ca", 7, focusMode = com.example.studio.CodingFocusMode.MOVEMENT)!!
+    assertEquals("mel", cam.ghostSuffix)
+    assertEquals("move camel", cam.fullLineCompletion)
 
-    // 3. Typing contextual color argument "vfx beam cr" -> predicts "imson" -> "vfx beam crimson"
-    val cr = com.example.studio.ChessCodeAutoGuide.predict("vfx beam cr", 11)!!
-    assertEquals("imson", cr.ghostSuffix)
-    assertEquals("vfx beam crimson", cr.fullLineCompletion)
+    val sn = com.example.studio.ChessCodeAutoGuide.predict("skill sn", 8, focusMode = com.example.studio.CodingFocusMode.SKILL)!!
+    assertTrue(sn.ghostSuffix.startsWith("ipe"))
+    assertTrue(sn.fullLineCompletion.startsWith("skill snipe"))
 
-    // 4. Typing form + color "form c" -> predicts "rown" / "crown", and "form blade g" -> predicts "old"
-    val fc = com.example.studio.ChessCodeAutoGuide.predict("form c", 6)!!
-    assertTrue(fc.ghostSuffix.startsWith("rown"))
-    val fg = com.example.studio.ChessCodeAutoGuide.predict("form blade g", 12)!!
-    assertEquals("old", fg.ghostSuffix)
-    assertEquals("form blade gold", fg.fullLineCompletion)
+    // 3. Typing contextual color argument "vfx slash cr" -> predicts "imson" -> "vfx slash crimson"
+    val sl = com.example.studio.ChessCodeAutoGuide.predict("vfx slash cr", 12)!!
+    assertEquals("imson", sl.ghostSuffix)
+    assertEquals("vfx slash crimson", sl.fullLineCompletion)
 
-    // 5. Inline timestamp prefix "@500ms sk" -> predicts "ill..." after timestamp!
+    // 4. Inline timestamp prefix "@500ms sk" -> predicts "ill..." after timestamp!
     val ts = com.example.studio.ChessCodeAutoGuide.predict("@500ms sk", 9)!!
     assertTrue(ts.ghostSuffix.startsWith("ill"))
     assertTrue(ts.fullLineCompletion.startsWith("@500ms skill"))
 
-    // 6. Blank or comment line returns null cleanly, and mid-line cursor skips inline injection
+    // 5. Blank or comment line returns null cleanly, and mid-line cursor skips inline injection
     assertNull(com.example.studio.ChessCodeAutoGuide.predict("# move", 6))
     assertNull(com.example.studio.ChessCodeAutoGuide.predict("move ortho 4", 4))
+  }
+
+  @Test
+  fun brilliantMoveDetector_detectsCheckSacrifice_andSkipsOrdinaryMove() {
+    // Ordinary opening pawn move e2 -> e4 is NOT brilliant
+    val start = MultiplayerChessEngine.initialSnapshot(GameMode.DUEL_2P)
+    val e4 = MultiplayerChessEngine.legalMovesFrom(start, BoardCell(6, 4)).first { it.to == BoardCell(4, 4) }
+    val afterE4 = MultiplayerChessEngine.applyMove(start, e4)
+    assertNull(com.example.chess.BrilliantMoveDetector.evaluateMove(start, afterE4, e4, 1L))
+
+    // Construct a classic Bxf7+ sacrifice where Bishop captures f7 giving check while attacked by Black King
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[7][4] = Piece(PieceColor.WHITE, PieceType.KING)
+    grid[4][2] = Piece(PieceColor.WHITE, PieceType.BISHOP) // c4
+    grid[0][4] = Piece(PieceColor.BLACK, PieceType.KING)   // e8
+    grid[1][5] = Piece(PieceColor.BLACK, PieceType.PAWN)   // f7
+    val setup =
+      start.copy(
+        board = grid.map { it.toList() },
+        snapshot2P = start.snapshot2P?.copy(board = grid.map { it.toList() }),
+      )
+    val bxf7 = MultiplayerChessEngine.legalMovesFrom(setup, BoardCell(4, 2)).first { it.to == BoardCell(1, 5) }
+    val afterBxf7 = MultiplayerChessEngine.applyMove(setup, bxf7)
+    val ev = com.example.chess.BrilliantMoveDetector.evaluateMove(setup, afterBxf7, bxf7, 7L)
+    assertNotNull("Expected Bxf7+ check sacrifice to be detected as Brilliant (!!)", ev)
+    assertEquals(BoardCell(1, 5), ev!!.cell)
+    assertEquals(PieceColor.WHITE, ev.color)
+    assertEquals(PieceType.BISHOP, ev.piece.type)
+    assertTrue(ev.reason.contains("Sacrifice", ignoreCase = true))
+  }
+
+  @Test
+  fun matchOverviewAndStats_trackFoolsMateAndReopenAndUndoCleanly() {
+    val vm = ChessViewModel()
+    // Play Fool's Mate: 1. f3 e5 2. g4 Qh4#
+    vm.onCellTap(BoardCell(6, 5)); vm.onCellTap(BoardCell(5, 5))
+    vm.onCellTap(BoardCell(1, 4)); vm.onCellTap(BoardCell(3, 4))
+    vm.onCellTap(BoardCell(6, 6)); vm.onCellTap(BoardCell(4, 6))
+    vm.onCellTap(BoardCell(0, 3)); vm.onCellTap(BoardCell(4, 7))
+
+    val st = vm.uiState.value
+    assertTrue(st.multiSnapshot.isTerminal)
+    assertTrue("Overview should auto-open after Checkmate", st.showMatchOverview)
+    assertEquals(4, st.matchStats.totalMoves)
+    assertEquals(2, st.matchStats.movesByColor[PieceColor.WHITE])
+    assertEquals(2, st.matchStats.movesByColor[PieceColor.BLACK])
+    assertEquals(1, st.matchStats.totalChecks())
+    assertTrue(st.matchStats.matchEndTimeMs >= st.matchStats.matchStartTimeMs)
+
+    // Dismiss and reopen Overview
+    vm.dismissMatchOverview()
+    assertFalse(vm.uiState.value.showMatchOverview)
+    vm.openMatchOverview()
+    assertTrue(vm.uiState.value.showMatchOverview)
+
+    // Undo restores non-terminal state, closes Overview, and reverts move count
+    vm.undoMove()
+    val afterUndo = vm.uiState.value
+    assertFalse(afterUndo.multiSnapshot.isTerminal)
+    assertFalse(afterUndo.showMatchOverview)
+    assertEquals(3, afterUndo.matchStats.totalMoves)
   }
 }

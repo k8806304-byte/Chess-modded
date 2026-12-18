@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.mirrorchess.kqvxrm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.6 Alpha"
+    versionCode = 2
+    versionName = "1.65"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

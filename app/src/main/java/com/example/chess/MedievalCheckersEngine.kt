@@ -733,12 +733,17 @@ object MedievalCheckersEngine {
       uProfile.stepOffsets.forEach { off ->
         pushUniversal(cell.row + off.dr * drSign, cell.col + off.dc)
       }
-      if (uProfile.knightLeaps) {
-        val jumps = listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
-        jumps.forEach { (dr, dc) ->
+      fun addMedievalLeaps(deltas: List<Pair<Int, Int>>) {
+        deltas.forEach { (dr, dc) ->
           if (!knightPathBlockedByWall(board, cell, dr, dc)) pushUniversal(cell.row + dr, cell.col + dc)
         }
       }
+      if (uProfile.knightLeaps) addMedievalLeaps(listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1))
+      if (uProfile.camelLeaps) addMedievalLeaps(listOf(-3 to -1, -3 to 1, -1 to -3, -1 to 3, 1 to -3, 1 to 3, 3 to -1, 3 to 1))
+      if (uProfile.zebraLeaps) addMedievalLeaps(listOf(-3 to -2, -3 to 2, -2 to -3, -2 to 3, 2 to -3, 2 to 3, 3 to -2, 3 to 2))
+      if (uProfile.giraffeLeaps) addMedievalLeaps(listOf(-4 to -1, -4 to 1, -1 to -4, -1 to 4, 1 to -4, 1 to 4, 4 to -1, 4 to 1))
+      if (uProfile.elephantLeaps) addMedievalLeaps(listOf(-2 to -2, -2 to 2, 2 to -2, 2 to 2))
+      if (uProfile.dabbabaLeaps) addMedievalLeaps(listOf(-2 to 0, 2 to 0, 0 to -2, 0 to 2))
       val uDirs = mutableListOf<Pair<Int, Int>>()
       if (uProfile.slideOrthogonal) uDirs.addAll(orthoDirs)
       if (uProfile.slideDiagonal) uDirs.addAll(diagDirs)
@@ -752,6 +757,24 @@ object MedievalCheckersEngine {
           val uMoves = mutableListOf<MultiMove>()
           addMedievalSlidingMoves(board, cell, piece, listOf(ray.dr * drSign to ray.dc), ray.maxSteps.coerceIn(1, 7), uMoves)
           uMoves.forEach { m -> if (existingDest.add(m.to)) out.add(m) }
+        }
+      }
+      if (uProfile.cannonHopper) {
+        orthoDirs.forEach { (dr, dc) ->
+          var jumped = false
+          for (step in 1..uProfile.maxSlideSteps.coerceIn(1, 7)) {
+            val nr = cell.row + dr * step
+            val nc = cell.col + dc * step
+            if (!inMedievalBounds(board, nr, nc)) break
+            val occ = board[nr][nc]
+            if (occ?.type == PieceType.WALL) break
+            if (!jumped) {
+              if (occ == null) pushUniversal(nr, nc) else jumped = true
+            } else if (occ != null) {
+              if (occ.color != piece.color) pushUniversal(nr, nc)
+              break
+            }
+          }
         }
       }
     }

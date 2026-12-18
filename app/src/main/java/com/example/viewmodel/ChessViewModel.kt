@@ -4,9 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.chess.ArcaneSummonOption
 import com.example.chess.BoardCell
+import com.example.chess.BrilliantMomentRecord
+import com.example.chess.BrilliantMoveDetector
+import com.example.chess.BrilliantMoveEvent
 import com.example.chess.ChessEngine
 import com.example.chess.GameMode
 import com.example.chess.GameResult
+import com.example.chess.MatchStats
 import com.example.chess.MaterialSummary
 import com.example.chess.MedievalRecruitOption
 import com.example.chess.MultiMove
@@ -20,6 +24,7 @@ import com.example.studio.AbilityTargetingRules
 import com.example.studio.AdaptationTargetType
 import com.example.studio.ChessCodeCompiler
 import com.example.studio.ChessCodeManual
+import com.example.studio.CodingFocusMode
 import com.example.studio.CustomAbility
 import com.example.studio.CustomMovementProfile
 import com.example.studio.CustomPieceModel
@@ -296,11 +301,18 @@ data class ChessUiState(
   val customModels: List<CustomPieceModel> = emptyList(),
   val draftAbility: CustomAbility = CustomAbility(),
   val ownedAbilities: List<CustomAbility> = emptyList(),
-  val codingDraftCode: String = ChessCodeManual.defaultStarterCode,
+  val codingFocusMode: CodingFocusMode = CodingFocusMode.SKILL,
+  val codingSkillDraftCode: String = ChessCodeManual.defaultSkillStarterCode,
+  val codingMovementDraftCode: String = ChessCodeManual.defaultMovementStarterCode,
+  val codingDraftCode: String = ChessCodeManual.defaultSkillStarterCode,
   val codingTargetType: AdaptationTargetType = AdaptationTargetType.ALL,
   val universalAdaptations: List<UniversalCodeAdaptation> = emptyList(),
   val movePulseId: Long = 0L,
   val longHoldPulseId: Long = 0L,
+  val brilliantMoveEvent: BrilliantMoveEvent? = null,
+  val showBrilliantVideo: Boolean = false,
+  val matchStats: MatchStats = MatchStats(),
+  val showMatchOverview: Boolean = false,
 ) {
   fun universalMovementsByPieceType(): Map<PieceType, CustomMovementProfile> {
     val active =
@@ -323,6 +335,13 @@ data class ChessUiState(
             maxSlideSteps = matching.maxOf { it.maxSlideSteps },
             stepOffsets = matching.flatMap { it.stepOffsets }.toSet(),
             customRays = matching.flatMap { it.customRays },
+            camelLeaps = matching.any { it.camelLeaps },
+            zebraLeaps = matching.any { it.zebraLeaps },
+            giraffeLeaps = matching.any { it.giraffeLeaps },
+            elephantLeaps = matching.any { it.elephantLeaps },
+            dabbabaLeaps = matching.any { it.dabbabaLeaps },
+            cannonHopper = matching.any { it.cannonHopper },
+            phaseThrough = matching.any { it.phaseThrough },
           )
       }
     }
@@ -347,6 +366,7 @@ private data class UndoEntry(
   val snapshot: MultiSnapshot,
   val timeRemainingMillis: Map<PieceColor, Long>,
   val hasAnyMovePlayed: Boolean,
+  val matchStats: MatchStats,
 )
 
 class ChessViewModel : ViewModel() {
@@ -359,6 +379,7 @@ class ChessViewModel : ViewModel() {
   private var outpostJob: Job? = null
   private var kingTapStreakCell: BoardCell? = null
   private var kingTapStreakCount: Int = 0
+  private var brilliantEventSeq: Long = 0L
 
   fun onPieceLongHold(cell: BoardCell) {
     val state = _uiState.value
@@ -1288,11 +1309,23 @@ class ChessViewModel : ViewModel() {
         snapshot = prevState.multiSnapshot,
         timeRemainingMillis = prevState.timeRemainingMillis,
         hasAnyMovePlayed = prevState.hasAnyMovePlayed,
+        matchStats = prevState.matchStats,
       )
     )
     val nextMaterial =
       if (updated.gameMode.isEightByEight) ChessEngine.materialSummary(updated.board)
       else prevState.materialSummary
+    val now = System.currentTimeMillis()
+    val caster = prevState.multiSnapshot.turn
+    val prevStats = prevState.matchStats
+    val updatedAbilities = prevStats.abilitiesCastByColor.toMutableMap()
+    updatedAbilities[caster] = (updatedAbilities[caster] ?: 0) + 1
+    val updatedStats =
+      prevStats.copy(
+        matchStartTimeMs = if (prevStats.matchStartTimeMs == 0L) now else prevStats.matchStartTimeMs,
+        matchEndTimeMs = if (updated.isTerminal) now else prevStats.matchEndTimeMs,
+        abilitiesCastByColor = updatedAbilities,
+      )
 
     _uiState.update {
       it.copy(
@@ -1305,6 +1338,8 @@ class ChessViewModel : ViewModel() {
         legalMovesForSelection = emptyList(),
         canUndo = undoStack.isNotEmpty(),
         movePulseId = it.movePulseId + 1L,
+        matchStats = updatedStats,
+        showMatchOverview = if (updated.isTerminal) true else it.showMatchOverview,
       )
     }
   }
@@ -1357,6 +1392,7 @@ class ChessViewModel : ViewModel() {
         snapshot = prevSnap,
         timeRemainingMillis = state.timeRemainingMillis,
         hasAnyMovePlayed = state.hasAnyMovePlayed,
+        matchStats = state.matchStats,
       )
     )
 
@@ -1372,6 +1408,55 @@ class ChessViewModel : ViewModel() {
       val cur = updatedTimes[prevSnap.turn] ?: state.timeControl.initialMillis
       updatedTimes[prevSnap.turn] = cur + state.timeControl.incrementMillis
     }
+
+    val now = System.currentTimeMillis()
+    val mover = prevSnap.turn
+    val prevStats = state.matchStats
+    val nextMoveNumber = prevStats.totalMoves + 1
+    val movesByColor = prevStats.movesByColor.toMutableMap()
+    movesByColor[mover] = (movesByColor[mover] ?: 0) + 1
+    val capturesByColor = prevStats.capturesByColor.toMutableMap()
+    if (move.capturedPiece != null) {
+      capturesByColor[mover] = (capturesByColor[mover] ?: 0) + 1
+    }
+    val gaveCheck =
+      nextSnap.inCheckColors.any { it != mover } ||
+        (nextSnap.snapshot2P?.inCheckColor != null && nextSnap.snapshot2P.inCheckColor != mover)
+    val checksByColor = prevStats.checksByColor.toMutableMap()
+    if (gaveCheck) {
+      checksByColor[mover] = (checksByColor[mover] ?: 0) + 1
+    }
+
+    val brilliantEvent =
+      BrilliantMoveDetector.evaluateMove(prevSnap, nextSnap, move, brilliantEventSeq + 1L)
+    val brilliantByColor = prevStats.brilliantCountByColor.toMutableMap()
+    val brilliantMoments =
+      if (brilliantEvent != null) {
+        brilliantEventSeq += 1L
+        brilliantByColor[mover] = (brilliantByColor[mover] ?: 0) + 1
+        prevStats.brilliantMoments +
+          BrilliantMomentRecord(
+            moveNumber = nextMoveNumber,
+            color = mover,
+            pieceType = brilliantEvent.piece.type,
+            notation = brilliantEvent.notation,
+            reason = brilliantEvent.reason,
+          )
+      } else {
+        prevStats.brilliantMoments
+      }
+
+    val updatedStats =
+      prevStats.copy(
+        matchStartTimeMs = if (prevStats.matchStartTimeMs == 0L) now else prevStats.matchStartTimeMs,
+        matchEndTimeMs = if (nextSnap.isTerminal) now else prevStats.matchEndTimeMs,
+        totalMoves = nextMoveNumber,
+        movesByColor = movesByColor,
+        capturesByColor = capturesByColor,
+        checksByColor = checksByColor,
+        brilliantCountByColor = brilliantByColor,
+        brilliantMoments = brilliantMoments,
+      )
 
     val nextForcedCell = nextSnap.forcedJumpCell
     val nextSelected = nextForcedCell
@@ -1399,6 +1484,10 @@ class ChessViewModel : ViewModel() {
         hasAnyMovePlayed = true,
         canUndo = undoStack.isNotEmpty(),
         movePulseId = it.movePulseId + 1L,
+        brilliantMoveEvent = brilliantEvent,
+        showBrilliantVideo = brilliantEvent != null,
+        matchStats = updatedStats,
+        showMatchOverview = if (nextSnap.isTerminal) true else false,
       )
     }
 
@@ -1452,6 +1541,7 @@ class ChessViewModel : ViewModel() {
         snapshot = snap,
         timeRemainingMillis = state.timeRemainingMillis,
         hasAnyMovePlayed = state.hasAnyMovePlayed,
+        matchStats = state.matchStats,
       )
     )
     val nextSnap = MultiplayerChessEngine.finishMedievalTurn(snap)
@@ -1492,10 +1582,28 @@ class ChessViewModel : ViewModel() {
         timeRemainingMillis = prev.timeRemainingMillis,
         hasAnyMovePlayed = prev.hasAnyMovePlayed,
         canUndo = undoStack.isNotEmpty(),
+        matchStats = prev.matchStats,
+        brilliantMoveEvent = null,
+        showBrilliantVideo = false,
+        showMatchOverview = false,
       )
     }
     ensureClockRunning()
     ensureOutpostTickerRunning()
+  }
+
+  fun dismissBrilliantVideo() {
+    _uiState.update { it.copy(showBrilliantVideo = false) }
+  }
+
+  fun openMatchOverview() {
+    if (_uiState.value.multiSnapshot.isTerminal) {
+      _uiState.update { it.copy(showMatchOverview = true) }
+    }
+  }
+
+  fun dismissMatchOverview() {
+    _uiState.update { it.copy(showMatchOverview = false) }
   }
 
   fun switchViewMode(mode: BoardViewMode) {
@@ -1572,6 +1680,9 @@ class ChessViewModel : ViewModel() {
         customModels = cur.customModels,
         draftAbility = cur.draftAbility,
         ownedAbilities = cur.ownedAbilities,
+        codingFocusMode = cur.codingFocusMode,
+        codingSkillDraftCode = cur.codingSkillDraftCode,
+        codingMovementDraftCode = cur.codingMovementDraftCode,
         codingDraftCode = cur.codingDraftCode,
         codingTargetType = cur.codingTargetType,
         universalAdaptations = cur.universalAdaptations,
@@ -1883,8 +1994,26 @@ class ChessViewModel : ViewModel() {
   // Coding Studio & Universal Adaptations
   // =========================================================================
 
+  fun selectCodingFocusMode(mode: CodingFocusMode) {
+    _uiState.update { state ->
+      val nextDraft =
+        if (mode == CodingFocusMode.SKILL) state.codingSkillDraftCode
+        else state.codingMovementDraftCode
+      state.copy(
+        codingFocusMode = mode,
+        codingDraftCode = nextDraft,
+      )
+    }
+  }
+
   fun updateCodingDraft(code: String) {
-    _uiState.update { it.copy(codingDraftCode = code) }
+    _uiState.update { state ->
+      state.copy(
+        codingDraftCode = code,
+        codingSkillDraftCode = if (state.codingFocusMode == CodingFocusMode.SKILL) code else state.codingSkillDraftCode,
+        codingMovementDraftCode = if (state.codingFocusMode == CodingFocusMode.MOVEMENT) code else state.codingMovementDraftCode,
+      )
+    }
   }
 
   fun selectCodingTargetType(target: AdaptationTargetType) {
@@ -1896,6 +2025,7 @@ class ChessViewModel : ViewModel() {
     if (!compiled.isValid) return
     val effectiveTarget = compiled.targetTypeHint ?: target
     _uiState.update { state ->
+      val effectiveFocus = compiled.focusModeHint ?: state.codingFocusMode
       val existingIdx =
         state.universalAdaptations.indexOfFirst {
           it.name.equals(compiled.name, ignoreCase = true) && it.targetType == effectiveTarget
@@ -1903,8 +2033,15 @@ class ChessViewModel : ViewModel() {
       val nextList =
         if (existingIdx >= 0) {
           state.universalAdaptations.mapIndexed { idx, item ->
-            if (idx == existingIdx) item.copy(name = compiled.name, code = code, enabled = true, targetType = effectiveTarget)
-            else item
+            if (idx == existingIdx) {
+              item.copy(
+                name = compiled.name,
+                code = code,
+                enabled = true,
+                targetType = effectiveTarget,
+                focusMode = effectiveFocus,
+              )
+            } else item
           }
         } else {
           state.universalAdaptations + UniversalCodeAdaptation(
@@ -1912,42 +2049,18 @@ class ChessViewModel : ViewModel() {
             code = code,
             targetType = effectiveTarget,
             enabled = true,
+            focusMode = effectiveFocus,
           )
         }
-
-      // Code-first piece synthesis: if code defines `form` / `part`, synthesize a CustomPieceModel without any preloaded builder piece
-      var nextModels = state.customModels
-      var nextOwned = state.ownedAbilities
-      if (compiled.generatedParts.isNotEmpty()) {
-        val codeModelId = "code_piece_${compiled.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
-        val hasSkill = compiled.ability.timelineClips.any { it.category == TimelineCategory.SKILL }
-        if (hasSkill) {
-          val abExists = nextOwned.any { it.id == compiled.ability.id }
-          nextOwned =
-            if (abExists) nextOwned.map { if (it.id == compiled.ability.id) compiled.ability else it }
-            else nextOwned + compiled.ability
-        }
-        val synthesized =
-          CustomPieceModel(
-            id = codeModelId,
-            name = compiled.name,
-            parts = compiled.generatedParts,
-            movement = if (compiled.hasMovementOverride) compiled.movement else CustomMovementProfile(),
-            assignedAbilityIds = if (hasSkill) listOf(compiled.ability.id) else emptyList(),
-          )
-        val modelIdx = nextModels.indexOfFirst { it.id == codeModelId }
-        nextModels =
-          if (modelIdx >= 0) nextModels.mapIndexed { i, m -> if (i == modelIdx) synthesized else m }
-          else nextModels + synthesized
-      }
 
       val updated =
         state.copy(
+          codingFocusMode = effectiveFocus,
+          codingSkillDraftCode = if (effectiveFocus == CodingFocusMode.SKILL) code else state.codingSkillDraftCode,
+          codingMovementDraftCode = if (effectiveFocus == CodingFocusMode.MOVEMENT) code else state.codingMovementDraftCode,
           codingDraftCode = code,
           codingTargetType = effectiveTarget,
           universalAdaptations = nextList,
-          customModels = nextModels,
-          ownedAbilities = nextOwned,
         )
       persistStudio(updated)
       updated
@@ -1976,8 +2089,12 @@ class ChessViewModel : ViewModel() {
   }
 
   fun loadUniversalAdaptationIntoEditor(adaptation: UniversalCodeAdaptation) {
-    _uiState.update {
-      it.copy(
+    _uiState.update { state ->
+      val mode = adaptation.focusMode
+      state.copy(
+        codingFocusMode = mode,
+        codingSkillDraftCode = if (mode == CodingFocusMode.SKILL) adaptation.code else state.codingSkillDraftCode,
+        codingMovementDraftCode = if (mode == CodingFocusMode.MOVEMENT) adaptation.code else state.codingMovementDraftCode,
         codingDraftCode = adaptation.code,
         codingTargetType = adaptation.targetType,
         studioTab = StudioTab.CODING,
@@ -2062,6 +2179,8 @@ class ChessViewModel : ViewModel() {
                       winner = winner,
                       snapshot2P = snap.snapshot2P?.copy(result = GameResult.Timeout(winner)),
                     ),
+                  matchStats = it.matchStats.copy(matchEndTimeMs = System.currentTimeMillis()),
+                  showMatchOverview = true,
                 )
               }
               break
@@ -2092,6 +2211,10 @@ class ChessViewModel : ViewModel() {
                       turn = nextTurn,
                       winner = winner,
                     ),
+                  matchStats =
+                    if (winner != null) it.matchStats.copy(matchEndTimeMs = System.currentTimeMillis())
+                    else it.matchStats,
+                  showMatchOverview = if (winner != null) true else it.showMatchOverview,
                 )
               }
               if (winner != null) break

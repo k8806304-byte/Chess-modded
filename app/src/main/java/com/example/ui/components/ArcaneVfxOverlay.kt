@@ -544,7 +544,8 @@ fun DrawScope.drawTimelineClipVfx(
 
   val activeImpactClips =
     activeClips.filter {
-      it.category == TimelineCategory.FRAME_EFFECT && it.frameKind == FrameEffectKind.IMPACT_FRAME
+      it.category == TimelineCategory.FRAME_EFFECT &&
+        (it.frameKind == FrameEffectKind.IMPACT_FRAME || it.frameKind == FrameEffectKind.SLASH_FRAME)
     }
   val impactWhiteActive = activeImpactClips.isNotEmpty()
   val invertActive =
@@ -552,14 +553,22 @@ fun DrawScope.drawTimelineClipVfx(
       it.category == TimelineCategory.FRAME_EFFECT && it.frameKind == FrameEffectKind.INVERT
     }
 
-  // 1. Draw Impact Frame backdrop(s) first so Pop & Beam register white on top of the dark frame!
+  // 1. Draw Impact / Slash Frame backdrop(s) first so VFX render white on top of the stark frame!
   for (clip in activeImpactClips) {
     val progress = ((renderMs - clip.startMs).toFloat() / clip.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
-    drawImpactFrameEffect(
-      frameColor = Color(clip.accentHue.argb),
-      progress = progress,
-      focal = originPt,
-    )
+    if (clip.frameKind == FrameEffectKind.SLASH_FRAME) {
+      drawSlashFrameEffect(
+        frameColor = Color(clip.accentHue.argb),
+        progress = progress,
+        focal = originPt,
+      )
+    } else {
+      drawImpactFrameEffect(
+        frameColor = Color(clip.accentHue.argb),
+        progress = progress,
+        focal = originPt,
+      )
+    }
   }
 
   // 2. Draw Effects (Beam, Pop) & Skills
@@ -819,6 +828,130 @@ fun DrawScope.drawTimelineClipVfx(
             }
           }
 
+          TimelineEffectKind.SLASH -> {
+            val slashColor = if (impactWhiteActive) Color.White else accent
+            val slashCount = clip.multiple.coerceIn(1, 6)
+            baseTargets.forEach { center ->
+              for (s in 0 until slashCount) {
+                val localP = ((progress * 1.35f) - s * 0.14f).coerceIn(0f, 1f)
+                if (localP <= 0f) continue
+                val fade = (1f - localP * 0.72f).coerceIn(0.08f, 1f)
+                val ang = Math.toRadians(-38.0 + s * 52.0)
+                val span = cellPx * (0.82f + (s % 2) * 0.18f)
+                val dx = (cos(ang) * span).toFloat()
+                val dy = (sin(ang) * span).toFloat()
+                val p1 = Offset(center.x - dx, center.y - dy)
+                val p2 = Offset(center.x + dx, center.y + dy)
+                val tip = Offset(p1.x + (p2.x - p1.x) * localP.coerceAtMost(1f), p1.y + (p2.y - p1.y) * localP.coerceAtMost(1f))
+                drawLine(slashColor.copy(alpha = 0.75f * fade), p1, tip, strokeWidth = 12f * fade, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = fade), p1, tip, strokeWidth = 4.2f * fade, cap = StrokeCap.Round)
+              }
+            }
+          }
+
+          TimelineEffectKind.LIGHTNING -> {
+            val boltColor = if (impactWhiteActive) Color.White else accent
+            val fade = (1f - progress * 0.55f).coerceIn(0.12f, 1f)
+            val branches = clip.multiple.coerceIn(1, 6)
+            baseTargets.forEachIndexed { tIdx, dst ->
+              for (b in 0 until branches) {
+                val bolt =
+                  Path().apply {
+                    moveTo(liveOriginPt.x, liveOriginPt.y)
+                    val segs = 5
+                    for (step in 1 until segs) {
+                      val frac = step.toFloat() / segs
+                      val jitter = (((step * 17 + b * 31 + tIdx * 13 + (progress * 10f).toInt()) % 9) - 4) * cellPx * 0.09f
+                      val bx = liveOriginPt.x + (dst.x - liveOriginPt.x) * frac + jitter
+                      val by = liveOriginPt.y + (dst.y - liveOriginPt.y) * frac - jitter * 0.7f
+                      lineTo(bx, by)
+                    }
+                    lineTo(dst.x, dst.y)
+                  }
+                drawPath(bolt, boltColor.copy(alpha = 0.78f * fade), style = Stroke(width = 7.5f * fade, cap = StrokeCap.Round, join = StrokeJoin.Miter))
+                drawPath(bolt, Color.White.copy(alpha = fade), style = Stroke(width = 2.6f * fade, cap = StrokeCap.Round, join = StrokeJoin.Miter))
+              }
+              drawCircle(boltColor.copy(alpha = 0.45f * fade), radius = cellPx * 0.46f, center = dst)
+            }
+          }
+
+          TimelineEffectKind.VORTEX -> {
+            val vortexColor = if (impactWhiteActive) Color.White else accent
+            val fade = (1f - progress * 0.35f).coerceIn(0.15f, 1f)
+            val maxR = cellPx * (0.6f + clip.circleSize.coerceIn(1, 6) * 0.32f)
+            val centers = if (clip.toSelf) listOf(liveOriginPt) else baseTargets
+            centers.forEach { center ->
+              drawCircle(vortexColor.copy(alpha = 0.24f * fade), radius = maxR * (1f - progress * 0.35f), center = center)
+              for (arm in 0..3) {
+                val spiral =
+                  Path().apply {
+                    val baseAng = arm * 90.0 + progress * 420.0
+                    for (k in 0..10) {
+                      val t = k / 10f
+                      val r = maxR * (1f - t * 0.85f)
+                      val rad = Math.toRadians(baseAng + k * 24.0)
+                      val px = center.x + (cos(rad) * r).toFloat()
+                      val py = center.y + (sin(rad) * r).toFloat()
+                      if (k == 0) moveTo(px, py) else lineTo(px, py)
+                    }
+                  }
+                drawPath(spiral, vortexColor.copy(alpha = 0.88f * fade), style = Stroke(width = 3.8f, cap = StrokeCap.Round))
+              }
+              drawCircle(Color.White.copy(alpha = fade), radius = cellPx * 0.16f, center = center)
+            }
+          }
+
+          TimelineEffectKind.METEOR -> {
+            val meteorColor = if (impactWhiteActive) Color.White else accent
+            val impactScale = (0.6f + clip.circleSize.coerceIn(1, 6) * 0.28f)
+            baseTargets.forEach { dst ->
+              if (progress < 0.55f) {
+                val fallT = progress / 0.55f
+                val skyStart = Offset(dst.x - cellPx * 2.2f, dst.y - cellPx * 2.6f)
+                val cur = Offset(skyStart.x + (dst.x - skyStart.x) * fallT, skyStart.y + (dst.y - skyStart.y) * fallT)
+                drawLine(meteorColor.copy(alpha = 0.72f), skyStart, cur, strokeWidth = 14f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.95f), skyStart, cur, strokeWidth = 5f, cap = StrokeCap.Round)
+                drawCircle(
+                  brush = Brush.radialGradient(listOf(Color.White, meteorColor, Color.Transparent), center = cur, radius = cellPx * 0.55f),
+                  radius = cellPx * 0.55f,
+                  center = cur,
+                )
+              } else {
+                val blastT = (progress - 0.55f) / 0.45f
+                val fade = (1f - blastT).coerceIn(0f, 1f)
+                val r = cellPx * (0.45f + blastT * impactScale)
+                drawCircle(meteorColor.copy(alpha = 0.34f * fade), radius = r, center = dst)
+                drawCircle(meteorColor.copy(alpha = fade), radius = r, center = dst, style = Stroke(width = 5f * fade + 1.2f))
+                drawCircle(Color.White.copy(alpha = fade), radius = r * 0.52f, center = dst, style = Stroke(width = 2.5f * fade))
+              }
+            }
+          }
+
+          TimelineEffectKind.NOVA -> {
+            val novaColor = if (impactWhiteActive) Color.White else accent
+            val fade = (1f - progress * 0.75f).coerceIn(0.08f, 1f)
+            val reach = cellPx * (0.42f + progress * (0.5f + clip.circleSize.coerceIn(1, 6) * 0.25f))
+            baseTargets.forEach { center ->
+              drawCircle(
+                brush = Brush.radialGradient(listOf(Color.White.copy(alpha = fade), novaColor.copy(alpha = 0.65f * fade), Color.Transparent), center = center, radius = reach),
+                radius = reach,
+                center = center,
+              )
+              for (i in 0 until 8) {
+                val rad = Math.toRadians(i * 45.0 + progress * 30.0)
+                val tipR = if (i % 2 == 0) reach * 1.18f else reach * 0.76f
+                drawLine(
+                  color = Color.White.copy(alpha = fade),
+                  start = center,
+                  end = Offset(center.x + (cos(rad) * tipR).toFloat(), center.y + (sin(rad) * tipR).toFloat()),
+                  strokeWidth = if (i % 2 == 0) 4.2f * fade else 2.2f * fade,
+                  cap = StrokeCap.Round,
+                )
+              }
+              drawCircle(novaColor.copy(alpha = fade), radius = reach * 0.85f, center = center, style = Stroke(width = 3.2f * fade))
+            }
+          }
+
           null -> Unit
         }
       }
@@ -959,6 +1092,23 @@ private fun DrawScope.drawImpactFrameEffect(
     cap = StrokeCap.Round,
   )
   drawCircle(color = contrastLine, radius = size.minDimension * 0.045f * (1f - p * 0.4f), center = focal)
+}
+
+private fun DrawScope.drawSlashFrameEffect(
+  frameColor: Color,
+  progress: Float,
+  focal: Offset,
+) {
+  val p = progress.coerceIn(0f, 1f)
+  val isBright = (frameColor.red + frameColor.green + frameColor.blue) / 3f > 0.72f
+  val edgeColor = if (isBright) Color.Black else Color.White
+  drawRect(color = frameColor.copy(alpha = 0.92f * (1f - p * 0.25f)))
+  val span = size.maxDimension * 0.9f
+  val p1 = Offset(focal.x - span * 0.65f, focal.y + span * 0.48f)
+  val p2 = Offset(focal.x + span * 0.65f, focal.y - span * 0.48f)
+  drawLine(edgeColor, p1, p2, strokeWidth = 22f * (1f - p * 0.4f), cap = StrokeCap.Round)
+  drawLine(frameColor, p1, p2, strokeWidth = 7f * (1f - p * 0.4f), cap = StrokeCap.Round)
+  drawCircle(edgeColor.copy(alpha = 1f - p), radius = size.minDimension * (0.12f + p * 0.32f), center = focal, style = Stroke(width = 4f))
 }
 
 private fun DrawScope.drawArcaneMatchFrame(

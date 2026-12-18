@@ -2490,6 +2490,196 @@ object MultiplayerChessEngine {
                 .minByOrNull { kotlin.math.abs(it.row - targetNode.row) + kotlin.math.abs(it.col - targetNode.col) }
           }
         }
+
+        TimelineSkillKind.SNIPE -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val count = clip.targetCount.coerceIn(1, 4)
+          val targets =
+            if (isRand) pool.shuffled(random).take(count)
+            else resolvedHits.filter { it in pool }.ifEmpty { pool.take(count) }.take(count)
+          targets.forEach { t ->
+            applyLethalHitOnCell(t, grid, meta, kills, state.turn, deadPawns)
+            actualVfxHits.add(t)
+          }
+        }
+
+        TimelineSkillKind.METEOR -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val center = if (isRand) pool.randomOrNull(random) else resolvedHits.firstOrNull() ?: pool.firstOrNull()
+          if (center != null) {
+            val radius = clip.rangeSteps.coerceIn(1, 2)
+            for (r in (center.row - radius)..(center.row + radius)) {
+              for (c in (center.col - radius)..(center.col + radius)) {
+                val p = grid.getOrNull(r)?.getOrNull(c) ?: continue
+                val isRoyal = p.type == PieceType.QUEEN || p.type == PieceType.KING
+                if (p.color != state.turn && !isRoyal) {
+                  val cellHit = BoardCell(r, c)
+                  if (p.type == PieceType.BARRICADE || p.type == PieceType.WALL || p.type == PieceType.GATE) {
+                    grid[r][c] = null
+                    meta.remove(cellHit)
+                  } else {
+                    applyLethalHitOnCell(cellHit, grid, meta, kills, state.turn, deadPawns)
+                  }
+                  actualVfxHits.add(cellHit)
+                }
+              }
+            }
+          }
+        }
+
+        TimelineSkillKind.BLINK_KILL -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val target = if (isRand) pool.randomOrNull(random) else resolvedHits.firstOrNull { it in pool } ?: pool.firstOrNull()
+          if (target != null) {
+            val eliminated = applyLethalHitOnCell(target, grid, meta, kills, state.turn, deadPawns)
+            actualVfxHits.add(target)
+            if (eliminated && grid[target.row][target.col] == null) {
+              val moving = grid[curCasterCell.row][curCasterCell.col]
+              if (moving != null) {
+                grid[curCasterCell.row][curCasterCell.col] = null
+                grid[target.row][target.col] = moving
+                meta.remove(curCasterCell)?.let { meta[target] = it }
+                curCasterCell = target
+              }
+            }
+          }
+        }
+
+        TimelineSkillKind.RALLY -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val count = clip.targetCount.coerceIn(1, 4)
+          val targets =
+            if (isRand) pool.shuffled(random).take(count)
+            else resolvedHits.filter { it in pool }.ifEmpty { pool.take(count) }.take(count)
+          (targets + curCasterCell).distinct().forEach { t ->
+            val cur = meta[t] ?: PieceMeta()
+            meta[t] = cur.copy(frozenTurns = 0, customCooldowns = emptyMap())
+            actualVfxHits.add(t)
+          }
+        }
+
+        TimelineSkillKind.SHATTER -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val count = clip.targetCount.coerceIn(1, 4)
+          val targets =
+            if (isRand) pool.shuffled(random).take(count)
+            else resolvedHits.filter { it in pool }.ifEmpty { pool.take(count) }.take(count)
+          targets.forEach { t ->
+            val p = grid.getOrNull(t.row)?.getOrNull(t.col)
+            if (p != null && p.type != PieceType.KING) {
+              if (p.type == PieceType.BARRICADE || p.type == PieceType.WALL || p.type == PieceType.GATE) {
+                grid[t.row][t.col] = null
+                meta.remove(t)
+              } else {
+                val cur = meta[t]
+                if (cur?.secondLife == true) {
+                  meta[t] = cur.copy(secondLife = false)
+                } else {
+                  meta[t] = (cur ?: PieceMeta()).copy(frozenTurns = maxOf(cur?.frozenTurns ?: 0, 1))
+                }
+              }
+              actualVfxHits.add(t)
+            }
+          }
+        }
+
+        TimelineSkillKind.VORTEX -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val center =
+            (if (isRand) pool.randomOrNull(random) else resolvedHits.firstOrNull() ?: pool.firstOrNull())
+              ?: curCasterCell
+          val radius = clip.rangeSteps.coerceIn(1, 2)
+          val candidates = mutableListOf<Pair<BoardCell, Int>>()
+          for (r in (center.row - radius)..(center.row + radius)) {
+            for (c in (center.col - radius)..(center.col + radius)) {
+              if (r !in grid.indices || c !in grid[r].indices) continue
+              val cell = BoardCell(r, c)
+              if (cell == center || cell == curCasterCell) continue
+              val p = grid[r][c] ?: continue
+              if (p.color != state.turn && p.type != PieceType.KING && p.type != PieceType.BARRICADE && p.type != PieceType.WALL && p.type != PieceType.GATE) {
+                val dist = kotlin.math.abs(r - center.row) + kotlin.math.abs(c - center.col)
+                candidates.add(cell to dist)
+              }
+            }
+          }
+          candidates.sortedBy { it.second }.forEach { (cell, _) ->
+            val nr = cell.row + Integer.signum(center.row - cell.row)
+            val nc = cell.col + Integer.signum(center.col - cell.col)
+            if (nr in grid.indices && nc in grid[nr].indices && grid[nr][nc] == null) {
+              grid[nr][nc] = grid[cell.row][cell.col]
+              grid[cell.row][cell.col] = null
+              meta.remove(cell)?.let { meta[BoardCell(nr, nc)] = it }
+              actualVfxHits.add(BoardCell(nr, nc))
+            }
+          }
+        }
+
+        TimelineSkillKind.SHOCKWAVE -> {
+          val origin = curCasterCell
+          val radius = clip.rangeSteps.coerceIn(1, 2)
+          val candidates = mutableListOf<Pair<BoardCell, Int>>()
+          for (r in (origin.row - radius)..(origin.row + radius)) {
+            for (c in (origin.col - radius)..(origin.col + radius)) {
+              if (r !in grid.indices || c !in grid[r].indices) continue
+              val cell = BoardCell(r, c)
+              if (cell == origin) continue
+              val p = grid[r][c] ?: continue
+              if (p.color != state.turn && p.type != PieceType.KING && p.type != PieceType.BARRICADE && p.type != PieceType.WALL && p.type != PieceType.GATE) {
+                val dist = kotlin.math.abs(r - origin.row) + kotlin.math.abs(c - origin.col)
+                candidates.add(cell to dist)
+              }
+            }
+          }
+          candidates.sortedByDescending { it.second }.forEach { (cell, _) ->
+            val nr = cell.row + Integer.signum(cell.row - origin.row)
+            val nc = cell.col + Integer.signum(cell.col - origin.col)
+            if (nr in grid.indices && nc in grid[nr].indices && grid[nr][nc] == null) {
+              grid[nr][nc] = grid[cell.row][cell.col]
+              grid[cell.row][cell.col] = null
+              meta.remove(cell)?.let { meta[BoardCell(nr, nc)] = it }
+              actualVfxHits.add(BoardCell(nr, nc))
+            }
+          }
+        }
+
+        TimelineSkillKind.EXECUTE -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val count = clip.targetCount.coerceIn(1, 3)
+          val targets =
+            if (isRand) pool.shuffled(random).take(count)
+            else resolvedHits.filter { it in pool }.ifEmpty { pool.take(count) }.take(count)
+          targets.forEach { t ->
+            // Execute bypasses 2nd-Life shield!
+            meta[t]?.let { meta[t] = it.copy(secondLife = false) }
+            applyLethalHitOnCell(t, grid, meta, kills, state.turn, deadPawns)
+            actualVfxHits.add(t)
+          }
+        }
+
+        TimelineSkillKind.RECALL -> {
+          val pool = AbilityTargetingRules.targetPoolForSkill(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val ally = if (isRand) pool.randomOrNull(random) else resolvedHits.firstOrNull { it in pool } ?: pool.firstOrNull()
+          val adjEmpty =
+            (-1..1).flatMap { dr ->
+              (-1..1).mapNotNull { dc ->
+                if (dr == 0 && dc == 0) null
+                else {
+                  val nr = curCasterCell.row + dr
+                  val nc = curCasterCell.col + dc
+                  if (nr in grid.indices && nc in grid[nr].indices && grid[nr][nc] == null) BoardCell(nr, nc) else null
+                }
+              }
+            }.firstOrNull()
+          if (ally != null && adjEmpty != null) {
+            val moving = grid[ally.row][ally.col]
+            if (moving != null) {
+              grid[ally.row][ally.col] = null
+              grid[adjEmpty.row][adjEmpty.col] = moving
+              meta.remove(ally)?.let { meta[adjEmpty] = it }
+              actualVfxHits.add(adjEmpty)
+            }
+          }
+        }
       }
     }
 
@@ -3358,13 +3548,40 @@ object MultiplayerChessEngine {
           if (occ == null || occ.color != piece.color) uMoves.add(MultiMove(cell, BoardCell(nr, nc), piece, capturedPiece = occ))
         }
       }
-      if (uProfile.knightLeaps) {
-        listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1).forEach { (dr, dc) ->
+      fun add4PLeaps(deltas: List<Pair<Int, Int>>) {
+        deltas.forEach { (dr, dc) ->
           val nr = cell.row + dr
           val nc = cell.col + dc
           if (isValid4PCell(nr, nc)) {
             val occ = board[nr][nc]
             if (occ == null || occ.color != piece.color) uMoves.add(MultiMove(cell, BoardCell(nr, nc), piece, capturedPiece = occ))
+          }
+        }
+      }
+      if (uProfile.knightLeaps) add4PLeaps(listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1))
+      if (uProfile.camelLeaps) add4PLeaps(listOf(-3 to -1, -3 to 1, -1 to -3, -1 to 3, 1 to -3, 1 to 3, 3 to -1, 3 to 1))
+      if (uProfile.zebraLeaps) add4PLeaps(listOf(-3 to -2, -3 to 2, -2 to -3, -2 to 3, 2 to -3, 2 to 3, 3 to -2, 3 to 2))
+      if (uProfile.giraffeLeaps) add4PLeaps(listOf(-4 to -1, -4 to 1, -1 to -4, -1 to 4, 1 to -4, 1 to 4, 4 to -1, 4 to 1))
+      if (uProfile.elephantLeaps) add4PLeaps(listOf(-2 to -2, -2 to 2, 2 to -2, 2 to 2))
+      if (uProfile.dabbabaLeaps) add4PLeaps(listOf(-2 to 0, 2 to 0, 0 to -2, 0 to 2))
+      if (uProfile.cannonHopper) {
+        listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1).forEach { (dr, dc) ->
+          var jumped = false
+          var prev = cell
+          for (step in 1..uProfile.maxSlideSteps.coerceIn(1, 7)) {
+            val nr = cell.row + dr * step
+            val nc = cell.col + dc * step
+            if (!isValid4PCell(nr, nc)) break
+            val cur = BoardCell(nr, nc)
+            if (crossesHalfSeam(GameMode.DUEL_4P, prev, cur, blockedHalfCols)) break
+            val occ = board[nr][nc]
+            if (!jumped) {
+              if (occ == null) uMoves.add(MultiMove(cell, cur, piece)) else jumped = true
+            } else if (occ != null) {
+              if (occ.color != piece.color) uMoves.add(MultiMove(cell, cur, piece, capturedPiece = occ))
+              break
+            }
+            prev = cur
           }
         }
       }

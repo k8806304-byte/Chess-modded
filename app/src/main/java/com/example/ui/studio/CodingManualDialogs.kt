@@ -41,18 +41,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.studio.AbilityAccentHue
 import com.example.studio.ChessCodeManual
+import com.example.studio.CodingFocusMode
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CodingManualDialog(
+  initialFocusMode: CodingFocusMode = CodingFocusMode.SKILL,
   onInsertSnippet: (String) -> Unit,
   onLoadExample: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var selectedCat by remember { mutableStateOf("All") }
-  val categories = listOf("All", "Time", "Form", "Move", "Skill", "VFX", "Frame", "Adapt", "Flow")
+  var selectedCat by remember(initialFocusMode) {
+    mutableStateOf(if (initialFocusMode == CodingFocusMode.MOVEMENT) "Move" else "Skill")
+  }
+  val categories = listOf("All", "Skill", "Move", "VFX", "Frame", "Time", "Adapt", "Flow")
   val filtered =
     remember(selectedCat) {
       if (selectedCat == "All") ChessCodeManual.entries
@@ -97,7 +101,6 @@ internal fun CodingManualDialog(
           }
         }
 
-        // In-Code Timing & Colors reference strip
         Surface(
           shape = RoundedCornerShape(8.dp),
           color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -108,7 +111,7 @@ internal fun CodingManualDialog(
             verticalArrangement = Arrangement.spacedBy(3.dp),
           ) {
             Text(
-              text = "Time: 0-999ms or 0-9999s (at 500ms, @1.5s, wait 250ms, dur 800ms)",
+              text = "Focus: craft <skill|movement> · Time: 0-999ms or 0-9999s (at, @time, wait, dur, loop)",
               fontFamily = JetBrainsMonoFontFamily,
               fontSize = 10.sp,
               color = Color(0xFF7DD3FC),
@@ -169,23 +172,41 @@ internal fun CodingManualDialog(
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-        Text("Code-First Scripts", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text("Skill & Movement Starter Scripts", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         ChessCodeManual.examples.forEach { ex ->
+          val badgeColor = if (ex.focusMode == CodingFocusMode.MOVEMENT) Color(0xFF34D399) else AmberGold
           Surface(
             shape = RoundedCornerShape(10.dp),
             color = Color(0xFF0E1726),
             modifier =
               Modifier
                 .fillMaxWidth()
-                .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                .border(1.dp, badgeColor.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(ex.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(ex.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                  Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = badgeColor.copy(alpha = 0.16f),
+                  ) {
+                    Text(
+                      text = if (ex.focusMode == CodingFocusMode.MOVEMENT) "Movement" else "Skill",
+                      fontSize = 9.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = badgeColor,
+                      modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                  }
+                }
                 Text(ex.summary, fontSize = 10.sp, color = Color(0xFF94A3B8))
               }
               Spacer(Modifier.width(8.dp))

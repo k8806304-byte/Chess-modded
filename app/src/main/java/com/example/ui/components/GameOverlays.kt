@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -150,6 +151,7 @@ fun GameResultBanner(
   snapshot: MultiSnapshot,
   onPlayAgain: () -> Unit,
   onOpenSettings: () -> Unit,
+  onOpenOverview: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   if (!snapshot.isTerminal) return
@@ -180,25 +182,24 @@ fun GameResultBanner(
     color = MaterialTheme.colorScheme.primaryContainer,
     tonalElevation = 6.dp,
   ) {
-    Row(
+    Column(
       modifier =
         Modifier.fillMaxWidth()
           .border(1.5.dp, AmberGold, RoundedCornerShape(14.dp))
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.fillMaxWidth(),
       ) {
         Icon(
           imageVector = if (isWin) Icons.Rounded.EmojiEvents else Icons.Rounded.Handshake,
           contentDescription = null,
           tint = AmberGold,
-          modifier = Modifier.size(22.dp),
+          modifier = Modifier.size(20.dp),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
           text = title,
           style = MaterialTheme.typography.titleSmall,
@@ -207,7 +208,17 @@ fun GameResultBanner(
         )
       }
 
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = onOpenOverview,
+          modifier = Modifier.testTag("result_overview_button"),
+        ) {
+          Text("Overview")
+        }
         TextButton(
           onClick = onOpenSettings,
           modifier = Modifier.testTag("result_setup_button"),
@@ -249,6 +260,7 @@ fun NewGameBottomSheet(
   onSelectMenuAnimation: (SettingsMenuAnimation) -> Unit,
   onOpenOwnThings: () -> Unit,
   onOpenCoding: () -> Unit = {},
+  onOpenBrilliantTutorial: () -> Unit = {},
   onSelectMode: (BoardViewMode) -> Unit,
   onSelectTheme: (BoardThemeOption) -> Unit,
   onStartMatch: (TimeControlOption) -> Unit,
@@ -276,6 +288,7 @@ fun NewGameBottomSheet(
       onSelectMenuAnimation = onSelectMenuAnimation,
       onOpenOwnThings = onOpenOwnThings,
       onOpenCoding = onOpenCoding,
+      onOpenBrilliantTutorial = onOpenBrilliantTutorial,
       onSelectMode = onSelectMode,
       onSelectTheme = onSelectTheme,
       onStartMatch = onStartMatch,
@@ -304,6 +317,7 @@ fun SidewaysSettingsDrawer(
   onSelectMenuAnimation: (SettingsMenuAnimation) -> Unit,
   onOpenOwnThings: () -> Unit,
   onOpenCoding: () -> Unit = {},
+  onOpenBrilliantTutorial: () -> Unit = {},
   onSelectMode: (BoardViewMode) -> Unit,
   onSelectTheme: (BoardThemeOption) -> Unit,
   onStartMatch: (TimeControlOption) -> Unit,
@@ -374,6 +388,7 @@ fun SidewaysSettingsDrawer(
           onSelectMenuAnimation = onSelectMenuAnimation,
           onOpenOwnThings = onOpenOwnThings,
           onOpenCoding = onOpenCoding,
+          onOpenBrilliantTutorial = onOpenBrilliantTutorial,
           onSelectMode = onSelectMode,
           onSelectTheme = onSelectTheme,
           onStartMatch = onStartMatch,
@@ -408,6 +423,7 @@ private fun SettingsMenuContent(
   onSelectMenuAnimation: (SettingsMenuAnimation) -> Unit,
   onOpenOwnThings: () -> Unit,
   onOpenCoding: () -> Unit,
+  onOpenBrilliantTutorial: () -> Unit,
   onSelectMode: (BoardViewMode) -> Unit,
   onSelectTheme: (BoardThemeOption) -> Unit,
   onStartMatch: (TimeControlOption) -> Unit,
@@ -1044,6 +1060,63 @@ private fun SettingsMenuContent(
               }
             }
           }
+        }
+      }
+    }
+
+    // 7. Tutorial: How to do a Brilliant (!!)
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = BrilliantCyanDeep.copy(alpha = 0.14f),
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .border(1.dp, BrilliantCyan.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+          .clickable { onOpenBrilliantTutorial() }
+          .testTag("settings_brilliant_tutorial"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.School,
+            contentDescription = null,
+            tint = BrilliantCyan,
+            modifier = Modifier.size(20.dp),
+          )
+          Column {
+            Text(
+              text = "Tutorial",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = "How to do a Brilliant",
+              style = MaterialTheme.typography.bodySmall,
+              color = BrilliantCyan,
+            )
+          }
+        }
+        Surface(
+          shape = CircleShape,
+          color = BrilliantCyanDeep,
+          modifier = Modifier.border(1.dp, BrilliantCyanGlow, CircleShape),
+        ) {
+          Text(
+            text = "!!",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
         }
       }
     }

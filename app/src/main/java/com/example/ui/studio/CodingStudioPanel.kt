@@ -1,7 +1,5 @@
 package com.example.ui.studio
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -32,6 +30,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
 import com.example.chess.BoardCell
 import com.example.chess.Piece
 import com.example.chess.PieceColor
@@ -97,8 +97,8 @@ import com.example.studio.AdaptationTargetType
 import com.example.studio.ChessCodeAutoGuide
 import com.example.studio.ChessCodeCompiler
 import com.example.studio.ChessCodeManual
+import com.example.studio.CodingFocusMode
 import com.example.studio.CustomAbility
-import com.example.studio.CustomPieceModel
 import com.example.studio.OwnThingsRepository
 import com.example.studio.TimelineCategory
 import com.example.studio.TimelineClip
@@ -116,8 +116,6 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val CODE_PREVIEW_MODEL_ID = "__code_form_preview__"
-
 private data class CodingCastPlayback(
   val seq: Long,
   val clips: List<TimelineClip>,
@@ -125,33 +123,30 @@ private data class CodingCastPlayback(
   val hitCells: List<BoardCell>,
 )
 
-private fun buildCodingPreviewGrid(
-  hasCodeForm: Boolean,
-  previewModelId: String?,
-): List<List<Piece?>> {
+private fun buildCodingPreviewGrid(casterType: PieceType): List<List<Piece?>> {
   val g = List(8) { MutableList<Piece?>(8) { null } }
   g[1][2] = Piece(PieceColor.BLACK, PieceType.PAWN)
   g[1][4] = Piece(PieceColor.BLACK, PieceType.ROOK)
   g[2][5] = Piece(PieceColor.BLACK, PieceType.BISHOP)
   g[2][3] = Piece(PieceColor.BLACK, PieceType.KNIGHT)
   g[3][2] = Piece(PieceColor.BLACK, PieceType.PAWN)
-  g[5][2] = Piece(PieceColor.WHITE, PieceType.PAWN)
+  g[3][6] = Piece(PieceColor.BLACK, PieceType.BARRICADE)
+  g[5][1] = Piece(PieceColor.BLACK, PieceType.KNIGHT)
+  g[5][3] = Piece(PieceColor.WHITE, PieceType.PAWN)
   g[5][5] = Piece(PieceColor.WHITE, PieceType.PAWN)
-  g[5][4] =
-    when {
-      previewModelId != null -> Piece(PieceColor.WHITE, PieceType.CUSTOM, customModelId = previewModelId)
-      hasCodeForm -> Piece(PieceColor.WHITE, PieceType.CUSTOM, customModelId = CODE_PREVIEW_MODEL_ID)
-      else -> Piece(PieceColor.WHITE, PieceType.QUEEN)
-    }
+  g[6][4] = Piece(PieceColor.WHITE, PieceType.PAWN)
+  val resolvedType = if (casterType == PieceType.CUSTOM || casterType == PieceType.BARRICADE || casterType == PieceType.WALL || casterType == PieceType.GATE) PieceType.QUEEN else casterType
+  g[5][4] = Piece(PieceColor.WHITE, resolvedType)
   return g.map { it.toList() }
 }
 
 @Composable
 fun CodingStudioPanel(
   draftCode: String,
+  focusMode: CodingFocusMode,
   targetType: AdaptationTargetType,
-  customModels: List<CustomPieceModel>,
   universalAdaptations: List<UniversalCodeAdaptation>,
+  onSelectFocusMode: (CodingFocusMode) -> Unit,
   onUpdateCode: (String) -> Unit,
   onSaveAdaptation: (String, AdaptationTargetType) -> Unit,
   onToggleAdaptation: (String) -> Unit,
@@ -162,12 +157,14 @@ fun CodingStudioPanel(
   val compiled = remember(draftCode) { ChessCodeCompiler.compile(draftCode) }
   var showGuide by remember { mutableStateOf(false) }
 
-  // Built-in interactive 8x8 Preview Chessboard & Cast Playback state
-  val hasCodeForm = compiled.generatedParts.isNotEmpty()
-  var previewModelId by remember { mutableStateOf<String?>(null) }
-  var grid by remember { mutableStateOf(buildCodingPreviewGrid(hasCodeForm, null)) }
+  val effectiveFocus = compiled.focusModeHint ?: focusMode
+  val effectiveTarget = compiled.targetTypeHint ?: targetType
+  val previewPieceType =
+    effectiveTarget.pieceType?.takeIf { it != PieceType.CUSTOM } ?: PieceType.QUEEN
+
+  var grid by remember { mutableStateOf(buildCodingPreviewGrid(previewPieceType)) }
   var casterCell by remember { mutableStateOf(BoardCell(5, 4)) }
-  var casterSelected by remember { mutableStateOf(false) }
+  var casterSelected by remember { mutableStateOf(effectiveFocus == CodingFocusMode.MOVEMENT) }
   var selectingTargets by remember { mutableStateOf(false) }
   var chosenTargets by remember { mutableStateOf<List<BoardCell>>(emptyList()) }
   var wardedCells by remember { mutableStateOf<Set<BoardCell>>(emptySet()) }
@@ -178,36 +175,41 @@ fun CodingStudioPanel(
   var playheadMs by remember { mutableIntStateOf(0) }
   var isPlaying by remember { mutableStateOf(false) }
 
-  val customModelsById =
-    remember(customModels, compiled.generatedParts, compiled.name) {
-      val base = customModels.associateBy { it.id }.toMutableMap()
-      if (compiled.generatedParts.isNotEmpty()) {
-        base[CODE_PREVIEW_MODEL_ID] =
-          CustomPieceModel(
-            id = CODE_PREVIEW_MODEL_ID,
-            name = compiled.name,
-            parts = compiled.generatedParts,
-            movement = compiled.movement,
-          )
-      }
-      base.toMap()
-    }
+  // Sync caster piece silhouette when target piece class (`adapt pawn`, `adapt knight`, etc.) changes
+  LaunchedEffect(previewPieceType) {
+    val mut = grid.map { it.toMutableList() }.toMutableList()
+    mut[casterCell.row][casterCell.col] = Piece(PieceColor.WHITE, previewPieceType)
+    grid = mut.map { it.toList() }
+  }
 
-  // Keep caster preview form synced live when writing `form` / `part` in code
-  LaunchedEffect(hasCodeForm, previewModelId) {
-    if (previewModelId == null) {
-      val mut = grid.map { it.toMutableList() }.toMutableList()
-      mut[casterCell.row][casterCell.col] =
-        if (hasCodeForm) Piece(PieceColor.WHITE, PieceType.CUSTOM, customModelId = CODE_PREVIEW_MODEL_ID)
-        else Piece(PieceColor.WHITE, PieceType.QUEEN)
-      grid = mut.map { it.toList() }
+  // Keep Movement preview highlighted automatically in Movement Making focus
+  LaunchedEffect(effectiveFocus) {
+    if (effectiveFocus == CodingFocusMode.MOVEMENT) {
+      casterSelected = true
+      selectingTargets = false
+      chosenTargets = emptyList()
+    } else {
+      casterSelected = false
     }
   }
 
   val codedMoveCells =
-    remember(compiled, casterCell) {
-      if (compiled.hasMovementOverride) OwnThingsRepository.computeMovementPreview(compiled.movement, casterCell)
-      else emptySet()
+    remember(compiled, casterCell, grid) {
+      if (compiled.hasMovementOverride) {
+        OwnThingsRepository.computeMovementPreview(
+          profile = compiled.movement,
+          origin = casterCell,
+          board = grid,
+          moverColor = PieceColor.WHITE,
+        )
+      } else {
+        emptySet()
+      }
+    }
+
+  val hasSkillClips =
+    remember(compiled) {
+      compiled.ability.timelineClips.any { it.category == TimelineCategory.SKILL }
     }
 
   val scope = rememberCoroutineScope()
@@ -217,11 +219,13 @@ fun CodingStudioPanel(
   val latestCompiled by rememberUpdatedState(compiled)
   val latestWards by rememberUpdatedState(wardedCells)
   val latestFrozen by rememberUpdatedState(frozenCells)
+  val latestFocus by rememberUpdatedState(effectiveFocus)
+  val latestPreviewType by rememberUpdatedState(previewPieceType)
 
   fun resetArena() {
-    grid = buildCodingPreviewGrid(latestCompiled.generatedParts.isNotEmpty(), previewModelId)
+    grid = buildCodingPreviewGrid(latestPreviewType)
     casterCell = BoardCell(5, 4)
-    casterSelected = false
+    casterSelected = latestFocus == CodingFocusMode.MOVEMENT
     selectingTargets = false
     chosenTargets = emptyList()
     wardedCells = emptySet()
@@ -238,20 +242,46 @@ fun CodingStudioPanel(
     val nextFrozen = latestFrozen.toMutableSet()
     val isRand = ability.condition == AbilityCondition.RANDOM || ability.isRandom
     val sk = clip.skillKind ?: return
-    val spawnModelId =
-      clip.customModelId
-        ?: if (clip.spawnPieceType == PieceType.CUSTOM && latestCompiled.generatedParts.isNotEmpty()) CODE_PREVIEW_MODEL_ID else null
 
     when (sk) {
-      TimelineSkillKind.ELIMINATION -> {
+      TimelineSkillKind.ELIMINATION,
+      TimelineSkillKind.SNIPE -> {
         val count = clip.targetCount.coerceIn(1, 6)
+        val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
         val targets =
-          if (isRand) AbilityTargetingRules.randomCandidateTargets(ability, mut).toList().shuffled().take(count)
-          else picked.filter { mut[it.row][it.col]?.color == PieceColor.BLACK }.ifEmpty {
-            AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE).take(count)
-          }
+          if (isRand) pool.shuffled().take(count)
+          else picked.filter { it in pool }.ifEmpty { pool.take(count) }
         targets.forEach { c ->
-          if (!nextWards.remove(c)) mut[c.row][c.col] = null
+          if (!nextWards.remove(c)) {
+            mut[c.row][c.col] = null
+            nextFrozen.remove(c)
+          }
+        }
+      }
+
+      TimelineSkillKind.EXECUTE -> {
+        val count = clip.targetCount.coerceIn(1, 3)
+        val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
+        val targets =
+          if (isRand) pool.shuffled().take(count)
+          else picked.filter { it in pool }.ifEmpty { pool.take(count) }
+        targets.forEach { c ->
+          nextWards.remove(c)
+          nextFrozen.remove(c)
+          mut[c.row][c.col] = null
+        }
+      }
+
+      TimelineSkillKind.BLINK_KILL -> {
+        val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
+        val target = if (isRand) pool.randomOrNull() else picked.firstOrNull { it in pool } ?: pool.firstOrNull()
+        if (target != null) {
+          if (!nextWards.remove(target)) {
+            mut[target.row][target.col] = mut[nextCaster.row][nextCaster.col]
+            mut[nextCaster.row][nextCaster.col] = null
+            nextFrozen.remove(target)
+            nextCaster = target
+          }
         }
       }
 
@@ -274,6 +304,29 @@ fun CodingStudioPanel(
           mut[dst.row][dst.col] = mut[nextCaster.row][nextCaster.col]
           mut[nextCaster.row][nextCaster.col] = null
           nextCaster = dst
+        }
+      }
+
+      TimelineSkillKind.RECALL -> {
+        val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
+        val ally = if (isRand) pool.randomOrNull() else picked.firstOrNull { it in pool } ?: pool.firstOrNull()
+        val adjEmpty =
+          (-1..1).flatMap { dr ->
+            (-1..1).mapNotNull { dc ->
+              if (dr == 0 && dc == 0) null
+              else {
+                val nr = nextCaster.row + dr
+                val nc = nextCaster.col + dc
+                if (nr in 0..7 && nc in 0..7 && mut[nr][nc] == null) BoardCell(nr, nc) else null
+              }
+            }
+          }.firstOrNull()
+        if (ally != null && adjEmpty != null) {
+          val moving = mut[ally.row][ally.col]
+          if (moving != null) {
+            mut[ally.row][ally.col] = null
+            mut[adjEmpty.row][adjEmpty.col] = moving
+          }
         }
       }
 
@@ -329,6 +382,58 @@ fun CodingStudioPanel(
         }
       }
 
+      TimelineSkillKind.VORTEX -> {
+        val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
+        val center =
+          (if (isRand) pool.randomOrNull() else picked.firstOrNull() ?: pool.firstOrNull())
+            ?: nextCaster
+        val rad = clip.rangeSteps.coerceIn(1, 2)
+        val candidates = mutableListOf<Pair<BoardCell, Int>>()
+        for (r in (center.row - rad)..(center.row + rad)) {
+          for (c in (center.col - rad)..(center.col + rad)) {
+            if (r !in 0..7 || c !in 0..7) continue
+            val cell = BoardCell(r, c)
+            if (cell == center || cell == nextCaster) continue
+            val p = mut[r][c] ?: continue
+            if (p.color == PieceColor.BLACK && p.type != PieceType.KING && p.type != PieceType.BARRICADE) {
+              candidates.add(cell to (abs(r - center.row) + abs(c - center.col)))
+            }
+          }
+        }
+        candidates.sortedBy { it.second }.forEach { (cell, _) ->
+          val nr = cell.row + (center.row - cell.row).sign
+          val nc = cell.col + (center.col - cell.col).sign
+          if (nr in 0..7 && nc in 0..7 && mut[nr][nc] == null) {
+            mut[nr][nc] = mut[cell.row][cell.col]
+            mut[cell.row][cell.col] = null
+          }
+        }
+      }
+
+      TimelineSkillKind.SHOCKWAVE -> {
+        val rad = clip.rangeSteps.coerceIn(1, 2)
+        val candidates = mutableListOf<Pair<BoardCell, Int>>()
+        for (r in (nextCaster.row - rad)..(nextCaster.row + rad)) {
+          for (c in (nextCaster.col - rad)..(nextCaster.col + rad)) {
+            if (r !in 0..7 || c !in 0..7) continue
+            val cell = BoardCell(r, c)
+            if (cell == nextCaster) continue
+            val p = mut[r][c] ?: continue
+            if (p.color == PieceColor.BLACK && p.type != PieceType.KING && p.type != PieceType.BARRICADE) {
+              candidates.add(cell to (abs(r - nextCaster.row) + abs(c - nextCaster.col)))
+            }
+          }
+        }
+        candidates.sortedByDescending { it.second }.forEach { (cell, _) ->
+          val nr = cell.row + (cell.row - nextCaster.row).sign
+          val nc = cell.col + (cell.col - nextCaster.col).sign
+          if (nr in 0..7 && nc in 0..7 && mut[nr][nc] == null) {
+            mut[nr][nc] = mut[cell.row][cell.col]
+            mut[cell.row][cell.col] = null
+          }
+        }
+      }
+
       TimelineSkillKind.FREEZE -> {
         val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
         val targets = if (isRand) pool.shuffled().take(clip.targetCount) else picked.filter { it in pool }.ifEmpty { pool.take(1) }
@@ -342,9 +447,10 @@ fun CodingStudioPanel(
         val targets =
           if (isRand) pool.shuffled().take(count)
           else picked.filter { it in pool }.ifEmpty { pool.sortedBy { abs(it.row - nextCaster.row) + abs(it.col - nextCaster.col) } }.take(count)
+        val resolvedSpawn = if (clip.spawnPieceType == PieceType.CUSTOM) PieceType.KNIGHT else clip.spawnPieceType
         targets.forEach { c ->
           if (mut[c.row][c.col] == null) {
-            mut[c.row][c.col] = Piece(PieceColor.WHITE, clip.spawnPieceType, customModelId = spawnModelId)
+            mut[c.row][c.col] = Piece(PieceColor.WHITE, resolvedSpawn)
           }
         }
       }
@@ -355,7 +461,8 @@ fun CodingStudioPanel(
         if (target != null) {
           val old = mut[target.row][target.col]
           if (old != null) {
-            mut[target.row][target.col] = Piece(old.color, clip.spawnPieceType, customModelId = spawnModelId)
+            val resolvedType = if (clip.spawnPieceType == PieceType.CUSTOM) PieceType.KNIGHT else clip.spawnPieceType
+            mut[target.row][target.col] = Piece(old.color, resolvedType)
           }
         }
       }
@@ -374,7 +481,8 @@ fun CodingStudioPanel(
         }
       }
 
-      TimelineSkillKind.SMITE -> {
+      TimelineSkillKind.SMITE,
+      TimelineSkillKind.METEOR -> {
         val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
         val center = if (isRand) pool.randomOrNull() else picked.firstOrNull() ?: pool.firstOrNull()
         if (center != null) {
@@ -382,11 +490,28 @@ fun CodingStudioPanel(
           for (r in (center.row - rad)..(center.row + rad)) {
             for (c in (center.col - rad)..(center.col + rad)) {
               val p = mut.getOrNull(r)?.getOrNull(c) ?: continue
-              if (p.color == PieceColor.BLACK && p.type != PieceType.KING && p.type != PieceType.QUEEN && p.type != PieceType.BARRICADE) {
+              if (p.color == PieceColor.BLACK && p.type != PieceType.KING && p.type != PieceType.QUEEN) {
+                if (sk == TimelineSkillKind.SMITE && p.type == PieceType.BARRICADE) continue
                 val cell = BoardCell(r, c)
                 if (!nextWards.remove(cell)) mut[r][c] = null
               }
             }
+          }
+        }
+      }
+
+      TimelineSkillKind.SHATTER -> {
+        val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
+        val count = clip.targetCount.coerceIn(1, 4)
+        val targets =
+          if (isRand) pool.shuffled().take(count)
+          else picked.filter { it in pool }.ifEmpty { pool.take(count) }
+        targets.forEach { c ->
+          val p = mut[c.row][c.col] ?: return@forEach
+          if (p.type == PieceType.BARRICADE || p.type == PieceType.WALL || p.type == PieceType.GATE) {
+            mut[c.row][c.col] = null
+          } else if (!nextWards.remove(c)) {
+            nextFrozen.add(c)
           }
         }
       }
@@ -411,14 +536,15 @@ fun CodingStudioPanel(
         }
       }
 
-      TimelineSkillKind.CLEANSE -> {
+      TimelineSkillKind.CLEANSE,
+      TimelineSkillKind.RALLY -> {
         val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
         val targets =
           if (isRand) pool.shuffled().take(clip.targetCount)
           else picked.filter { it in pool }.ifEmpty { listOf(nextCaster) }.take(clip.targetCount)
         targets.forEach { c ->
           nextFrozen.remove(c)
-          nextWards.add(c)
+          if (sk == TimelineSkillKind.CLEANSE) nextWards.add(c)
         }
       }
 
@@ -494,7 +620,9 @@ fun CodingStudioPanel(
       if (activeImpact) sin(playheadMs * 0.25f) * 8f else 0f
     } else 0f
 
-  val effectiveTarget = compiled.targetTypeHint ?: targetType
+  val activeSnippets =
+    if (effectiveFocus == CodingFocusMode.MOVEMENT) ChessCodeManual.movementQuickSnippets
+    else ChessCodeManual.skillQuickSnippets
 
   Column(
     modifier =
@@ -505,7 +633,7 @@ fun CodingStudioPanel(
         .testTag("coding_studio_panel"),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Header: Status + Guide + Save (No Adapt button/dialog, no visual Timeline)
+    // 1. Header: Status + Guide + Save
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -522,9 +650,11 @@ fun CodingStudioPanel(
         val statusColor = if (compiled.diagnostics.isEmpty()) Color(0xFF22C55E) else CheckCrimson
         val statusText =
           if (compiled.diagnostics.isEmpty()) {
-            val formTag = if (compiled.generatedParts.isNotEmpty()) "Code Form · " else ""
             val playTag = if (isPlaying) " · ${playheadMs}ms" else ""
-            "${compiled.commandCount} cmds · $formTag${effectiveTarget.label} · ${compiled.movement.summaryText()}$playTag"
+            val summaryTag =
+              if (effectiveFocus == CodingFocusMode.MOVEMENT) compiled.movement.summaryText()
+              else "${compiled.ability.timelineClips.size} clips · cd ${compiled.ability.cooldown}"
+            "${compiled.commandCount} cmds · ${effectiveTarget.label} · $summaryTag$playTag"
           } else {
             val first = compiled.diagnostics.first()
             "Line ${first.lineNumber}: ${first.message}"
@@ -562,6 +692,98 @@ fun CodingStudioPanel(
       }
     }
 
+    // 1b. Coding Focus Switcher: Skill Making vs Movement Making (No Modeling in Coding)
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      color = Color(0xFF0E1522),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .border(1.dp, Color(0xFF334155).copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        val isSkillFocus = effectiveFocus == CodingFocusMode.SKILL
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = if (isSkillFocus) AmberGold else Color.Transparent,
+          modifier =
+            Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .clickable {
+                onSelectFocusMode(CodingFocusMode.SKILL)
+                selectingTargets = false
+                chosenTargets = emptyList()
+                casterSelected = false
+              }
+              .testTag("coding_focus_skill"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Bolt,
+              contentDescription = null,
+              tint = if (isSkillFocus) Color(0xFF1E1608) else AmberGold,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = "Skill Making",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (isSkillFocus) Color(0xFF1E1608) else Color(0xFFCBD5E1),
+            )
+          }
+        }
+
+        val isMoveFocus = effectiveFocus == CodingFocusMode.MOVEMENT
+        val moveAccent = Color(0xFF34D399)
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = if (isMoveFocus) moveAccent else Color.Transparent,
+          modifier =
+            Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .clickable {
+                onSelectFocusMode(CodingFocusMode.MOVEMENT)
+                selectingTargets = false
+                chosenTargets = emptyList()
+                casterSelected = true
+              }
+              .testTag("coding_focus_movement"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.OpenWith,
+              contentDescription = null,
+              tint = if (isMoveFocus) Color(0xFF042217) else moveAccent,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = "Movement Making",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (isMoveFocus) Color(0xFF042217) else Color(0xFFCBD5E1),
+            )
+          }
+        }
+      }
+    }
+
     // 2. Custom Code Editor with Auto Guide (small gray inline letter-by-letter prediction)
     var editorValue by remember {
       mutableStateOf(TextFieldValue(draftCode, TextRange(draftCode.length)))
@@ -573,11 +795,12 @@ fun CodingStudioPanel(
     }
 
     val autoGuide =
-      remember(editorValue.text, editorValue.selection) {
+      remember(editorValue.text, editorValue.selection, effectiveFocus) {
         ChessCodeAutoGuide.predict(
           text = editorValue.text,
           cursorIndex = editorValue.selection.start,
           selectionCollapsed = editorValue.selection.collapsed,
+          focusMode = effectiveFocus,
         )
       }
 
@@ -643,7 +866,7 @@ fun CodingStudioPanel(
         OutlinedTextFieldDefaults.colors(
           focusedContainerColor = Color(0xFF0D1117),
           unfocusedContainerColor = Color(0xFF0D1117),
-          focusedBorderColor = Color(0xFF38BDF8),
+          focusedBorderColor = if (effectiveFocus == CodingFocusMode.MOVEMENT) Color(0xFF34D399) else Color(0xFF38BDF8),
           unfocusedBorderColor = Color(0xFF334155),
           cursorColor = AmberGold,
         ),
@@ -729,7 +952,12 @@ fun CodingStudioPanel(
         }
       } else {
         Text(
-          text = "Auto Guide: type letters (move, skill, vfx, form, adapt, at, @500ms) for live predictions",
+          text =
+            if (effectiveFocus == CodingFocusMode.MOVEMENT) {
+              "Auto Guide: type move, camel, zebra, hopper, phase, mirror, quad, charge, adapt"
+            } else {
+              "Auto Guide: type skill, vfx, frame, loop, @500ms, snipe, meteor, blink_kill, vortex"
+            },
           fontFamily = JetBrainsMonoFontFamily,
           fontSize = 10.sp,
           color = Color(0xFF6B7280),
@@ -740,7 +968,7 @@ fun CodingStudioPanel(
       }
     }
 
-    // 3. Arrow-scrolled Quick Command Snippets
+    // 3. Arrow-scrolled Mode-Aware Quick Command Snippets
     Surface(
       shape = RoundedCornerShape(10.dp),
       color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -761,14 +989,15 @@ fun CodingStudioPanel(
           modifier = Modifier.weight(1f).horizontalScroll(snippetScroll).testTag("coding_snippets_row"),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          ChessCodeManual.quickSnippets.forEach { (label, codeLine) ->
+          activeSnippets.forEach { (label, codeLine) ->
+            val accent = if (effectiveFocus == CodingFocusMode.MOVEMENT) Color(0xFF34D399) else Color(0xFF7DD3FC)
             Surface(
               shape = RoundedCornerShape(8.dp),
               color = Color(0xFF1E293B),
               modifier =
                 Modifier
                   .clip(RoundedCornerShape(8.dp))
-                  .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                  .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                   .clickable {
                     val base = draftCode.trimEnd()
                     onUpdateCode(if (base.isEmpty()) codeLine else "$base\n$codeLine")
@@ -778,7 +1007,7 @@ fun CodingStudioPanel(
                 text = "+ $label",
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 10.sp,
-                color = Color(0xFF7DD3FC),
+                color = accent,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
               )
             }
@@ -794,46 +1023,41 @@ fun CodingStudioPanel(
       }
     }
 
-    // 4. Built-In Chess Preview Model + Cast Controls (zero preloaded assets required!)
+    // 4. Tailored Preview Board: Movement Sandbox vs Skill Cast Arena (No custom modeling)
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = if (selectingTargets) "Pick targets (${chosenTargets.size})" else "Preview Board",
+          text =
+            when {
+              selectingTargets -> "Pick targets (${chosenTargets.size})"
+              effectiveFocus == CodingFocusMode.MOVEMENT -> "Movement Sandbox · ${codedMoveCells.size} moves"
+              else -> "Skill Cast Arena (${previewPieceType.name.lowercase().replaceFirstChar { it.uppercase() }})"
+            },
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
-          color = if (selectingTargets) Color(0xFF38BDF8) else AmberGold,
+          color =
+            when {
+              selectingTargets -> Color(0xFF38BDF8)
+              effectiveFocus == CodingFocusMode.MOVEMENT -> Color(0xFF34D399)
+              else -> AmberGold
+            },
         )
-        if (customModels.isNotEmpty() || hasCodeForm) {
-          Surface(
-            shape = RoundedCornerShape(7.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier =
-              Modifier.clip(RoundedCornerShape(7.dp)).clickable {
-                if (customModels.isNotEmpty()) {
-                  val idx = customModels.indexOfFirst { it.id == previewModelId }
-                  val nextId = if (idx < 0) customModels.first().id else customModels.getOrNull(idx + 1)?.id
-                  previewModelId = nextId
-                  val mut = grid.map { it.toMutableList() }.toMutableList()
-                  mut[casterCell.row][casterCell.col] =
-                    when {
-                      nextId != null -> Piece(PieceColor.WHITE, PieceType.CUSTOM, customModelId = nextId)
-                      hasCodeForm -> Piece(PieceColor.WHITE, PieceType.CUSTOM, customModelId = CODE_PREVIEW_MODEL_ID)
-                      else -> Piece(PieceColor.WHITE, PieceType.QUEEN)
-                    }
-                  grid = mut.map { it.toList() }
-                }
-              },
-          ) {
-            val label =
-              customModels.firstOrNull { it.id == previewModelId }?.name
-                ?: if (hasCodeForm) "Code Form" else "Queen"
-            Text("Model: $label", fontSize = 10.sp, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
-          }
-        }
+        Text(
+          text =
+            if (effectiveFocus == CodingFocusMode.MOVEMENT) {
+              "Tap green squares or red rings to test step & capture"
+            } else {
+              "Tap Cast to run timeline VFX + skill, or tap piece to move"
+            },
+          fontSize = 9.5.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
 
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -845,29 +1069,31 @@ fun CodingStudioPanel(
           Spacer(Modifier.width(4.dp))
           Text("Reset", fontSize = 11.sp)
         }
-        Button(
-          onClick = {
-            if (selectingTargets) {
-              selectingTargets = false
-              chosenTargets = emptyList()
-            } else if (compiled.ability.condition == AbilityCondition.RANDOM || compiled.ability.isRandom) {
-              startCodedCast(emptyList())
-            } else {
-              val pool = AbilityTargetingRules.manualTargetPool(compiled.ability, grid, casterCell, PieceColor.WHITE)
-              if (pool.isEmpty()) startCodedCast(emptyList())
-              else {
-                selectingTargets = true
+        if (effectiveFocus == CodingFocusMode.SKILL || hasSkillClips) {
+          Button(
+            onClick = {
+              if (selectingTargets) {
+                selectingTargets = false
                 chosenTargets = emptyList()
-                casterSelected = false
+              } else if (compiled.ability.condition == AbilityCondition.RANDOM || compiled.ability.isRandom) {
+                startCodedCast(emptyList())
+              } else {
+                val pool = AbilityTargetingRules.manualTargetPool(compiled.ability, grid, casterCell, PieceColor.WHITE)
+                if (pool.isEmpty()) startCodedCast(emptyList())
+                else {
+                  selectingTargets = true
+                  chosenTargets = emptyList()
+                  casterSelected = false
+                }
               }
-            }
-          },
-          colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color(0xFF1E1608)),
-          modifier = Modifier.height(36.dp).testTag("coding_cast_button"),
-        ) {
-          Icon(if (selectingTargets) Icons.Rounded.Close else Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
-          Spacer(Modifier.width(4.dp))
-          Text(if (selectingTargets) "Cancel" else "Cast", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = Color(0xFF1E1608)),
+            modifier = Modifier.height(36.dp).testTag("coding_cast_button"),
+          ) {
+            Icon(if (selectingTargets) Icons.Rounded.Close else Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (selectingTargets) "Cancel" else "Cast", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
         }
       }
     }
@@ -885,8 +1111,12 @@ fun CodingStudioPanel(
               compositingStrategy = CompositingStrategy.Offscreen
             }
             .clip(RoundedCornerShape(12.dp))
-            .border(1.5.dp, AmberGold.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-            .pointerInput(compiled, selectingTargets, casterSelected, grid, casterCell) {
+            .border(
+              1.5.dp,
+              (if (effectiveFocus == CodingFocusMode.MOVEMENT) Color(0xFF34D399) else AmberGold).copy(alpha = 0.65f),
+              RoundedCornerShape(12.dp),
+            )
+            .pointerInput(compiled, selectingTargets, casterSelected, grid, casterCell, effectiveFocus) {
               detectTapGestures { offset ->
                 val sqPx = (minOf(size.width, size.height) / 8f).coerceAtLeast(1f)
                 val tapped = BoardCell((offset.y / sqPx).toInt().coerceIn(0, 7), (offset.x / sqPx).toInt().coerceIn(0, 7))
@@ -899,7 +1129,7 @@ fun CodingStudioPanel(
                     if (next.size >= req) startCodedCast(next) else chosenTargets = next
                   }
                 } else if (tapped == casterCell) {
-                  casterSelected = !casterSelected
+                  casterSelected = if (effectiveFocus == CodingFocusMode.MOVEMENT) true else !casterSelected
                 } else if (casterSelected && (tapped in codedMoveCells || (!compiled.hasMovementOverride && grid[tapped.row][tapped.col]?.color != PieceColor.WHITE))) {
                   val mut = grid.map { it.toMutableList() }.toMutableList()
                   val moving = mut[casterCell.row][casterCell.col]
@@ -907,8 +1137,8 @@ fun CodingStudioPanel(
                   mut[tapped.row][tapped.col] = moving
                   grid = mut.map { it.toList() }
                   casterCell = tapped
-                  casterSelected = false
-                } else {
+                  casterSelected = effectiveFocus == CodingFocusMode.MOVEMENT
+                } else if (effectiveFocus == CodingFocusMode.SKILL) {
                   casterSelected = false
                 }
               }
@@ -925,14 +1155,24 @@ fun CodingStudioPanel(
               val topLeft = Offset(c * cellPx, r * cellPx)
               drawRect(if ((r + c) % 2 == 0) light else dark, topLeft = topLeft, size = Size(cellPx, cellPx))
               if (cell == casterCell && casterSelected) {
-                drawRect(AmberGold.copy(alpha = 0.36f), topLeft = topLeft, size = Size(cellPx, cellPx))
-              } else if (casterSelected && (cell in codedMoveCells || (!compiled.hasMovementOverride && grid[r][c]?.color != PieceColor.WHITE))) {
+                val hl = if (effectiveFocus == CodingFocusMode.MOVEMENT) Color(0xFF34D399) else AmberGold
+                drawRect(hl.copy(alpha = 0.36f), topLeft = topLeft, size = Size(cellPx, cellPx))
+              } else if (casterSelected && (cell in codedMoveCells || (!compiled.hasMovementOverride && effectiveFocus == CodingFocusMode.SKILL && grid[r][c]?.color != PieceColor.WHITE))) {
                 val canCap = grid[r][c]?.color == PieceColor.BLACK
-                drawCircle(
-                  color = if (canCap) CheckCrimson.copy(alpha = 0.7f) else Color(0xAA10B981),
-                  radius = cellPx * 0.16f,
-                  center = Offset((c + 0.5f) * cellPx, (r + 0.5f) * cellPx),
-                )
+                if (canCap) {
+                  drawCircle(
+                    color = CheckCrimson.copy(alpha = 0.85f),
+                    radius = cellPx * 0.38f,
+                    center = Offset((c + 0.5f) * cellPx, (r + 0.5f) * cellPx),
+                    style = Stroke(width = (cellPx * 0.09f).coerceAtLeast(2f)),
+                  )
+                } else {
+                  drawCircle(
+                    color = Color(0xCC10B981),
+                    radius = cellPx * 0.16f,
+                    center = Offset((c + 0.5f) * cellPx, (r + 0.5f) * cellPx),
+                  )
+                }
               }
               if (selectingTargets && cell in candidateSet) {
                 val chosen = cell in chosenTargets
@@ -943,7 +1183,7 @@ fun CodingStudioPanel(
               if (p != null) {
                 val inset = cellPx * 0.08f
                 translate(left = topLeft.x + inset, top = topLeft.y + inset) {
-                  drawChessPiece(piece = p, boxSize = cellPx - inset * 2f, customModelsById = customModelsById)
+                  drawChessPiece(piece = p, boxSize = cellPx - inset * 2f)
                 }
                 if (cell in wardedCells) {
                   drawSecondLifeMarker(Offset(topLeft.x + cellPx * 0.78f, topLeft.y + cellPx * 0.22f), (cellPx * 0.16f).coerceAtLeast(4f))
@@ -970,6 +1210,7 @@ fun CodingStudioPanel(
       Text("Saved Scripts (${universalAdaptations.count { it.enabled }} active)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberGold)
       Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         universalAdaptations.forEach { ad ->
+          val modeColor = if (ad.focusMode == CodingFocusMode.MOVEMENT) Color(0xFF34D399) else AmberGold
           Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
@@ -980,8 +1221,25 @@ fun CodingStudioPanel(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(ad.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(ad.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = modeColor.copy(alpha = 0.16f),
+                  ) {
+                    Text(
+                      text = if (ad.focusMode == CodingFocusMode.MOVEMENT) "Move" else "Skill",
+                      fontSize = 9.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = modeColor,
+                      modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                  }
+                }
                 Text("Target: ${ad.targetType.label}", fontSize = 10.sp, color = Color(0xFF38BDF8))
               }
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1003,6 +1261,7 @@ fun CodingStudioPanel(
 
   if (showGuide) {
     CodingManualDialog(
+      initialFocusMode = effectiveFocus,
       onInsertSnippet = { snippet ->
         val base = draftCode.trimEnd()
         onUpdateCode(if (base.isEmpty()) snippet else "$base\n$snippet")

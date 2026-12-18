@@ -96,7 +96,9 @@ import com.example.chess.PieceType
 import com.example.studio.CustomPieceModel
 import com.example.studio.StudioTab
 import com.example.ui.components.ChessBoard
+import com.example.ui.components.BrilliantTutorialDialog
 import com.example.ui.components.GameResultBanner
+import com.example.ui.components.MatchOverviewDialog
 import com.example.ui.components.HexagonalChessBoard
 import com.example.ui.components.MultiplayerTurnStrip
 import com.example.ui.components.NewGameBottomSheet
@@ -209,6 +211,7 @@ fun MirrorChessScreen(
             snapshot = uiState.multiSnapshot,
             onPlayAgain = { viewModel.startNewGame() },
             onOpenSettings = { viewModel.setShowNewGameSheet(true) },
+            onOpenOverview = { viewModel.openMatchOverview() },
           )
         }
 
@@ -361,6 +364,18 @@ fun MirrorChessScreen(
     )
   }
 
+  if (uiState.showMatchOverview && uiState.multiSnapshot.isTerminal) {
+    MatchOverviewDialog(
+      snapshot = uiState.multiSnapshot,
+      stats = uiState.matchStats,
+      materialSummary = uiState.materialSummary,
+      onPlayAgain = { viewModel.startNewGame() },
+      onDismiss = { viewModel.dismissMatchOverview() },
+    )
+  }
+
+  var showBrilliantTutorial by rememberSaveable { mutableStateOf(false) }
+
   if (uiState.showNewGameSheet && uiState.settingsMenuAnimation == SettingsMenuAnimation.DEFAULT) {
     NewGameBottomSheet(
       currentGameMode = uiState.multiSnapshot.gameMode,
@@ -379,6 +394,10 @@ fun MirrorChessScreen(
       onSelectMenuAnimation = { viewModel.setSettingsMenuAnimation(it) },
       onOpenOwnThings = { viewModel.openOwnThingsStudio() },
       onOpenCoding = { viewModel.openOwnThingsStudio(StudioTab.CODING) },
+      onOpenBrilliantTutorial = {
+        viewModel.setShowNewGameSheet(false)
+        showBrilliantTutorial = true
+      },
       onSelectMode = { viewModel.switchViewMode(it) },
       onSelectTheme = { viewModel.setBoardTheme(it) },
       onStartMatch = { timeControl -> viewModel.startNewGame(timeControl = timeControl) },
@@ -405,11 +424,22 @@ fun MirrorChessScreen(
     onSelectMenuAnimation = { viewModel.setSettingsMenuAnimation(it) },
     onOpenOwnThings = { viewModel.openOwnThingsStudio() },
     onOpenCoding = { viewModel.openOwnThingsStudio(StudioTab.CODING) },
+    onOpenBrilliantTutorial = {
+      viewModel.setShowNewGameSheet(false)
+      showBrilliantTutorial = true
+    },
     onSelectMode = { viewModel.switchViewMode(it) },
     onSelectTheme = { viewModel.setBoardTheme(it) },
     onStartMatch = { timeControl -> viewModel.startNewGame(timeControl = timeControl) },
     onDismiss = { viewModel.setShowNewGameSheet(false) },
   )
+
+  if (showBrilliantTutorial) {
+    BrilliantTutorialDialog(
+      boardTheme = uiState.boardTheme,
+      onDismiss = { showBrilliantTutorial = false },
+    )
+  }
 
   if (uiState.earlyAccessEnabled && uiState.showOwnThingsStudio) {
     val editingModel = uiState.customModels.firstOrNull { it.id == uiState.editingModelId }
@@ -421,6 +451,7 @@ fun MirrorChessScreen(
       draftAbility = uiState.draftAbility,
       ownedAbilities = uiState.ownedAbilities,
       codingDraftCode = uiState.codingDraftCode,
+      codingFocusMode = uiState.codingFocusMode,
       codingTargetType = uiState.codingTargetType,
       universalAdaptations = uiState.universalAdaptations,
       onSelectTab = { viewModel.selectStudioTab(it) },
@@ -435,6 +466,7 @@ fun MirrorChessScreen(
       onEditOwnedAbility = { viewModel.editOwnedAbility(it) },
       onDeleteOwnedAbility = { viewModel.deleteOwnedAbility(it) },
       onUpdateCodingDraft = { viewModel.updateCodingDraft(it) },
+      onSelectCodingFocusMode = { viewModel.selectCodingFocusMode(it) },
       onSelectCodingTargetType = { viewModel.selectCodingTargetType(it) },
       onSaveUniversalAdaptation = { code, tgt -> viewModel.saveUniversalAdaptation(code, tgt) },
       onToggleUniversalAdaptation = { viewModel.toggleUniversalAdaptation(it) },
@@ -743,6 +775,10 @@ private fun TwoPlayerBoardArea(
       isCarriageUnloadRange = uiState.isCarriageUnloadRange,
       carriageUnloadIndex = uiState.carriageUnloadIndex,
       onEndMedievalTurn = { viewModel.endMedievalTurn() },
+      brilliantMoveEvent = uiState.brilliantMoveEvent,
+      showBrilliantVideo = uiState.showBrilliantVideo,
+      isGamePaused = uiState.isPaused,
+      onDismissBrilliantVideo = { viewModel.dismissBrilliantVideo() },
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
 
@@ -1112,6 +1148,10 @@ private fun FourPlayerSquareArea(
       universalAbilitiesFor = { uiState.universalAbilitiesFor(it) },
       onCastCustomAbility = { viewModel.startOrCastCustomSkill(it) },
       onDismissAbilityMenu = { viewModel.dismissAbilityMenu() },
+      brilliantMoveEvent = uiState.brilliantMoveEvent,
+      showBrilliantVideo = uiState.showBrilliantVideo,
+      isGamePaused = uiState.isPaused,
+      onDismissBrilliantVideo = { viewModel.dismissBrilliantVideo() },
       modifier = Modifier.weight(1f).fillMaxWidth(),
     )
   }
