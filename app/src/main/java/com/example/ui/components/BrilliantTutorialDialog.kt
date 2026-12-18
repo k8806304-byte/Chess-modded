@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +54,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -185,6 +190,17 @@ fun BrilliantTutorialDialog(
             width = 1.5.dp,
             brush = Brush.linearGradient(listOf(BrilliantCyan, AmberGold.copy(alpha = 0.7f))),
             shape = RoundedCornerShape(22.dp),
+          )
+          .then(
+            if (showClipPreview) {
+              Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                  awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Final)
+                  val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
+                  if (up != null) showClipPreview = false
+                }
+              }
+            } else Modifier
           )
           .testTag("brilliant_tutorial_dialog"),
     ) {

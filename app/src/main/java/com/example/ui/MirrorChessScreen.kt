@@ -15,6 +15,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -189,6 +192,18 @@ fun MirrorChessScreen(
           .padding(innerPadding)
           .padding(horizontal = 12.dp, vertical = 8.dp)
           .onGloballyPositioned { rootOriginInRoot = it.boundsInRoot().topLeft }
+          .then(
+            if (uiState.showBrilliantVideo) {
+              Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                  awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                  viewModel.dismissBrilliantVideo()
+                }
+              }
+            } else {
+              Modifier
+            }
+          )
     ) {
       Column(
         modifier = Modifier.fillMaxSize(),

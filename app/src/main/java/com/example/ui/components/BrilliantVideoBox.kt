@@ -22,25 +22,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -168,8 +158,8 @@ fun BrilliantVideoFloatingBox(
   modifier: Modifier = Modifier,
 ) {
   val density = LocalDensity.current
-  val boxWidthDp = 138.dp
-  val boxHeightDp = 134.dp
+  val boxWidthDp = 148.dp
+  val boxHeightDp = 144.dp
   val boxWidthPx = with(density) { boxWidthDp.toPx() }
   val boxHeightPx = with(density) { boxHeightDp.toPx() }
   val gapPx = with(density) { 8.dp.toPx() }
@@ -185,23 +175,39 @@ fun BrilliantVideoFloatingBox(
     (anchorCenterYPx - boxHeightPx * 0.5f)
       .coerceIn(marginPx, (containerHeightPx - boxHeightPx - marginPx).coerceAtLeast(marginPx))
 
-  AnimatedVisibility(
-    visible = visible && event != null,
-    enter = scaleIn(spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f)) + fadeIn(tween(180)),
-    exit = scaleOut(tween(160)) + fadeOut(tween(160)),
-    modifier =
-      modifier.offset {
-        IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
-      },
-  ) {
-    if (event != null) {
-      BrilliantVideoCard(
-        event = event,
-        widthDp = boxWidthDp,
-        heightDp = boxHeightDp,
-        isGamePaused = isGamePaused,
-        onDismiss = onDismiss,
+  Box(modifier = Modifier.fillMaxSize()) {
+    if (visible && event != null) {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = onDismiss,
+            )
+            .testTag("brilliant_video_backdrop")
       )
+    }
+
+    AnimatedVisibility(
+      visible = visible && event != null,
+      enter = scaleIn(spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f)) + fadeIn(tween(180)),
+      exit = scaleOut(tween(160)) + fadeOut(tween(160)),
+      modifier =
+        modifier.offset {
+          IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+        },
+    ) {
+      if (event != null) {
+        BrilliantVideoCard(
+          event = event,
+          widthDp = boxWidthDp,
+          heightDp = boxHeightDp,
+          isGamePaused = isGamePaused,
+          onDismiss = onDismiss,
+        )
+      }
     }
   }
 }
@@ -209,17 +215,15 @@ fun BrilliantVideoFloatingBox(
 @Composable
 fun BrilliantVideoCard(
   event: BrilliantMoveEvent,
-  widthDp: Dp = 138.dp,
-  heightDp: Dp = 134.dp,
+  widthDp: Dp = 148.dp,
+  heightDp: Dp = 144.dp,
   isGamePaused: Boolean = false,
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var isMuted by remember(event.id) { mutableStateOf(false) }
-
   Surface(
     shape = RoundedCornerShape(14.dp),
-    color = Color(0xFF06111B),
+    color = Color.Black,
     shadowElevation = 14.dp,
     modifier =
       modifier
@@ -231,136 +235,17 @@ fun BrilliantVideoCard(
           spotColor = BrilliantCyan,
         )
         .border(2.dp, BrilliantCyan, RoundedCornerShape(14.dp))
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(onClick = onDismiss)
         .testTag("brilliant_video_box"),
   ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-      BrilliantRawVideoPlayer(
-        playbackKey = event.id,
-        isMuted = isMuted,
-        isPaused = isGamePaused,
-        onComplete = onDismiss,
-        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
-      )
-
-      // Subtle top gradient scrim for legible controls
-      Box(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .align(Alignment.TopCenter)
-            .background(
-              Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
-              )
-            )
-            .padding(bottom = 14.dp),
-      )
-
-      // Mute button pinned TopStart with full 48dp accessible touch target
-      Box(
-        modifier =
-          Modifier
-            .align(Alignment.TopStart)
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable { isMuted = !isMuted }
-            .padding(6.dp)
-            .testTag("brilliant_video_mute"),
-        contentAlignment = Alignment.TopStart,
-      ) {
-        Box(
-          modifier =
-            Modifier
-              .size(24.dp)
-              .clip(CircleShape)
-              .background(Color.Black.copy(alpha = 0.66f))
-              .border(0.8.dp, if (isMuted) Color(0xFF94A3B8) else BrilliantCyanGlow, CircleShape),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-            contentDescription = if (isMuted) "Unmute Brilliant Video" else "Mute Brilliant Video",
-            tint = if (isMuted) Color(0xFFCBD5E1) else BrilliantCyanGlow,
-            modifier = Modifier.size(14.dp),
-          )
-        }
-      }
-
-      // Close button pinned TopEnd with full 48dp accessible touch target
-      Box(
-        modifier =
-          Modifier
-            .align(Alignment.TopEnd)
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable { onDismiss() }
-            .padding(6.dp)
-            .testTag("brilliant_video_close"),
-        contentAlignment = Alignment.TopEnd,
-      ) {
-        Box(
-          modifier =
-            Modifier
-              .size(24.dp)
-              .clip(CircleShape)
-              .background(Color.Black.copy(alpha = 0.66f))
-              .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = "Close Brilliant Video",
-            tint = Color.White,
-            modifier = Modifier.size(14.dp),
-          )
-        }
-      }
-
-      // Bottom cyan notation + reason caption
-      Box(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .align(Alignment.BottomCenter)
-            .background(
-              Brush.verticalGradient(
-                listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))
-              )
-            )
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-      ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(2.dp),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = BrilliantCyanDeep.copy(alpha = 0.92f),
-            modifier = Modifier.border(0.8.dp, BrilliantCyanGlow, RoundedCornerShape(6.dp)),
-          ) {
-            Text(
-              text = "!! ${event.notation}",
-              fontFamily = JetBrainsMonoFontFamily,
-              fontSize = 8.5.sp,
-              fontWeight = FontWeight.ExtraBold,
-              color = Color.White,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-            )
-          }
-          Text(
-            text = event.reason,
-            fontSize = 8.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = BrilliantCyanGlow,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-    }
+    BrilliantRawVideoPlayer(
+      playbackKey = event.id,
+      isMuted = false,
+      isPaused = isGamePaused,
+      onComplete = onDismiss,
+      modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+    )
   }
 }
 
@@ -382,106 +267,139 @@ fun BrilliantRawVideoPlayer(
   val latestPaused by rememberUpdatedState(isPaused)
   val latestOnComplete by rememberUpdatedState(onComplete)
 
-  var playerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+  androidx.compose.runtime.key(playbackKey) {
+    var playerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isPrepared by remember { mutableStateOf(false) }
+    var hasError by remember { mutableStateOf(false) }
 
-  LaunchedEffect(isMuted, playerRef) {
-    val vol = if (isMuted) 0f else 1f
-    runCatching { playerRef?.setVolume(vol, vol) }
-  }
-
-  LaunchedEffect(isPaused, playerRef) {
-    val mp = playerRef ?: return@LaunchedEffect
-    runCatching {
-      if (isPaused) {
-        if (mp.isPlaying) mp.pause()
-      } else {
-        if (!mp.isPlaying) mp.start()
-      }
+    fun releaseQuietly(mp: MediaPlayer?) {
+      if (mp == null) return
+      isPrepared = false
+      runCatching { mp.setOnPreparedListener(null) }
+      runCatching { mp.setOnCompletionListener(null) }
+      runCatching { mp.setOnErrorListener(null) }
+      runCatching { mp.reset() }
+      runCatching { mp.release() }
     }
-  }
 
-  DisposableEffect(lifecycleOwner, playerRef) {
-    val observer =
-      LifecycleEventObserver { _, event ->
-        val mp = playerRef ?: return@LifecycleEventObserver
-        when (event) {
-          Lifecycle.Event.ON_PAUSE -> runCatching { if (mp.isPlaying) mp.pause() }
-          Lifecycle.Event.ON_RESUME -> runCatching { if (!latestPaused && !mp.isPlaying) mp.start() }
-          else -> Unit
+    LaunchedEffect(isMuted, playerRef, isPrepared, hasError) {
+      val mp = playerRef ?: return@LaunchedEffect
+      if (!isPrepared || hasError) return@LaunchedEffect
+      val vol = if (isMuted) 0f else 1f
+      runCatching { mp.setVolume(vol, vol) }
+    }
+
+    LaunchedEffect(isPaused, playerRef, isPrepared, hasError) {
+      val mp = playerRef ?: return@LaunchedEffect
+      if (!isPrepared || hasError) return@LaunchedEffect
+      runCatching {
+        if (isPaused) {
+          if (mp.isPlaying) mp.pause()
+        } else {
+          if (!mp.isPlaying) mp.start()
         }
       }
-    lifecycleOwner.lifecycle.addObserver(observer)
-    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-  }
-
-  DisposableEffect(playbackKey) {
-    onDispose {
-      runCatching {
-        playerRef?.stop()
-        playerRef?.reset()
-        playerRef?.release()
-      }
-      playerRef = null
     }
-  }
 
-  AndroidView(
-    modifier = modifier,
-    factory = { ctx ->
-      TextureView(ctx).apply {
-        isOpaque = false
-        surfaceTextureListener =
-          object : TextureView.SurfaceTextureListener {
-            private var activeSurface: AndroidSurface? = null
-
-            override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-              val surf = AndroidSurface(surfaceTexture)
-              activeSurface = surf
-              val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.brilliant_video}")
-              runCatching {
-                val mp =
-                  MediaPlayer().apply {
-                    setAudioAttributes(
-                      AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .build()
-                    )
-                    setDataSource(ctx, uri)
-                    setSurface(surf)
-                    isLooping = false
-                    setOnPreparedListener { ready ->
-                      val vol = if (latestMuted) 0f else 1f
-                      ready.setVolume(vol, vol)
-                      if (!latestPaused) ready.start()
-                    }
-                    setOnCompletionListener {
-                      latestOnComplete()
-                    }
-                    prepareAsync()
-                  }
-                playerRef = mp
-              }
-            }
-
-            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
-
-            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-              runCatching {
-                playerRef?.stop()
-                playerRef?.reset()
-                playerRef?.release()
-              }
-              playerRef = null
-              activeSurface?.release()
-              activeSurface = null
-              return true
-            }
-
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    DisposableEffect(lifecycleOwner, playerRef) {
+      val observer =
+        LifecycleEventObserver { _, event ->
+          val mp = playerRef ?: return@LifecycleEventObserver
+          if (!isPrepared || hasError) return@LifecycleEventObserver
+          when (event) {
+            Lifecycle.Event.ON_PAUSE -> runCatching { if (mp.isPlaying) mp.pause() }
+            Lifecycle.Event.ON_RESUME ->
+              runCatching { if (!latestPaused && !mp.isPlaying) mp.start() }
+            else -> Unit
           }
+        }
+      lifecycleOwner.lifecycle.addObserver(observer)
+      onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(Unit) {
+      onDispose {
+        releaseQuietly(playerRef)
+        playerRef = null
       }
-    },
-    update = { /* Replayed via DisposableEffect key changes if needed */ },
-  )
+    }
+
+    AndroidView(
+      modifier = modifier,
+      factory = { ctx ->
+        TextureView(ctx).apply {
+          isOpaque = true
+          surfaceTextureListener =
+            object : TextureView.SurfaceTextureListener {
+              private var activeSurface: AndroidSurface? = null
+              private var surfaceDestroyed = false
+
+              override fun onSurfaceTextureAvailable(
+                surfaceTexture: SurfaceTexture,
+                width: Int,
+                height: Int,
+              ) {
+                surfaceDestroyed = false
+                val surf = AndroidSurface(surfaceTexture)
+                activeSurface = surf
+                val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.brilliant_video}")
+                runCatching {
+                  val mp =
+                    MediaPlayer().apply {
+                      setAudioAttributes(
+                        AudioAttributes.Builder()
+                          .setUsage(AudioAttributes.USAGE_MEDIA)
+                          .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                          .build()
+                      )
+                      setDataSource(ctx, uri)
+                      setSurface(surf)
+                      isLooping = false
+                      setOnErrorListener { _, _, _ ->
+                        hasError = true
+                        isPrepared = false
+                        true
+                      }
+                      setOnPreparedListener { ready ->
+                        if (surfaceDestroyed || playerRef !== ready) return@setOnPreparedListener
+                        hasError = false
+                        isPrepared = true
+                        val vol = if (latestMuted) 0f else 1f
+                        runCatching { ready.setVolume(vol, vol) }
+                        if (!latestPaused) {
+                          runCatching { ready.start() }
+                        }
+                      }
+                      setOnCompletionListener {
+                        if (!hasError) {
+                          latestOnComplete()
+                        }
+                      }
+                      prepareAsync()
+                    }
+                  playerRef = mp
+                }
+              }
+
+              override fun onSurfaceTextureSizeChanged(
+                surface: SurfaceTexture,
+                width: Int,
+                height: Int,
+              ) = Unit
+
+              override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                surfaceDestroyed = true
+                releaseQuietly(playerRef)
+                playerRef = null
+                runCatching { activeSurface?.release() }
+                activeSurface = null
+                return true
+              }
+
+              override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+            }
+        }
+      },
+    )
+  }
 }

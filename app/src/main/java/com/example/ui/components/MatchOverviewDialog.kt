@@ -3,6 +3,9 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,6 +158,17 @@ fun MatchOverviewDialog(
                 )
               ),
             shape = RoundedCornerShape(22.dp),
+          )
+          .then(
+            if (replayingMoment != null) {
+              Modifier.pointerInput(Unit) {
+                awaitEachGesture {
+                  awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Final)
+                  val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
+                  if (up != null) replayingMoment = null
+                }
+              }
+            } else Modifier
           )
           .testTag("match_overview_dialog"),
     ) {
