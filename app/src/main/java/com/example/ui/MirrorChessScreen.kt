@@ -38,9 +38,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -1024,26 +1026,42 @@ private fun JuggernautBossHudBar(
 ) {
   val snap = uiState.multiSnapshot
   val bossCell = JuggernautEngine.findBossCell(snap.board)
-  val bossHp = bossCell?.let { snap.cellMeta[it]?.hp } ?: 0
+  val bossHp = (bossCell?.let { snap.cellMeta[it]?.hp } ?: 0).coerceIn(0, JuggernautEngine.BOSS_MAX_HP)
   val isBossTurn = !snap.isTerminal && snap.turn == PieceColor.BLACK
   val activeSkill = (uiState.pendingTargeting as? PendingTargeting.JuggernautSkillTarget)?.skill
+  val tetherCount = if (snap.activeOrbCell != null) snap.orbTetheredCells.size else 0
+  val fireCount = snap.scourgeFireTurns.size
+  val illusionCount = snap.cellMeta.values.count { it.isIllusion }
+  val survivalFraction =
+    (snap.juggernautTurnsSurvived.toFloat() / JuggernautEngine.SURVIVAL_TARGET_TURNS.toFloat()).coerceIn(0f, 1f)
 
   Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = Color(0xFF171324),
-    tonalElevation = 4.dp,
+    shape = RoundedCornerShape(16.dp),
+    color = Color(0xFF130F20),
+    tonalElevation = 6.dp,
     modifier =
       Modifier.fillMaxWidth()
         .border(
-          width = 1.2.dp,
-          color = if (isBossTurn) Color(0xFFA855F7) else Color(0xFF334155),
-          shape = RoundedCornerShape(14.dp),
+          width = if (isBossTurn) 1.5.dp else 1.1.dp,
+          brush =
+            Brush.horizontalGradient(
+              if (isBossTurn) listOf(Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF38BDF8))
+              else listOf(Color(0xFF334155), Color(0xFF1E293B))
+            ),
+          shape = RoundedCornerShape(16.dp),
         )
         .testTag("juggernaut_hud_bar"),
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier =
+        Modifier.fillMaxWidth()
+          .background(
+            Brush.verticalGradient(
+              listOf(Color(0xFF1D1631), Color(0xFF120E1D))
+            )
+          )
+          .padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1058,23 +1076,91 @@ private fun JuggernautBossHudBar(
             text = "JUGGERNAUT",
             fontSize = 11.sp,
             fontWeight = FontWeight.Black,
-            color = Color(0xFFE9D5FF),
-            letterSpacing = 0.8.sp,
+            color = Color(0xFFF3E8FF),
+            letterSpacing = 0.9.sp,
           )
+          // 5 circular HP pips matching the boss piece's 5-arc ring
+          Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (i in 0 until JuggernautEngine.BOSS_MAX_HP) {
+              val active = i < bossHp
+              Box(
+                modifier =
+                  Modifier.size(8.dp)
+                    .clip(CircleShape)
+                    .background(
+                      if (active) {
+                        if (bossHp <= 2) Color(0xFFFF1744) else Color(0xFFEF4444)
+                      } else {
+                        Color(0xFF334155)
+                      }
+                    )
+                    .border(
+                      width = 0.8.dp,
+                      color = if (active) Color(0xFFFECACA) else Color(0xFF475569),
+                      shape = CircleShape,
+                    )
+              )
+            }
+          }
           Text(
-            text = "HP $bossHp/${JuggernautEngine.BOSS_MAX_HP}",
-            fontSize = 11.sp,
+            text = "$bossHp/${JuggernautEngine.BOSS_MAX_HP}",
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = Color(0xFFFCA5A5),
           )
         }
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+          if (tetherCount > 0) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = Color(0xFF0E7490).copy(alpha = 0.45f),
+              modifier = Modifier.border(0.8.dp, Color(0xFF38BDF8), RoundedCornerShape(6.dp)),
+            ) {
+              Text(
+                text = "⚡$tetherCount",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFBAE6FD),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+              )
+            }
+          }
+          if (fireCount > 0) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = Color(0xFF9A3412).copy(alpha = 0.55f),
+              modifier = Modifier.border(0.8.dp, Color(0xFFFB923C), RoundedCornerShape(6.dp)),
+            ) {
+              Text(
+                text = "🔥$fireCount",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFED7AA),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+              )
+            }
+          }
+          if (illusionCount > 0) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = Color(0xFF6B21A8).copy(alpha = 0.55f),
+              modifier = Modifier.border(0.8.dp, Color(0xFFE879F9), RoundedCornerShape(6.dp)),
+            ) {
+              Text(
+                text = "✦$illusionCount",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF5D0FE),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+              )
+            }
+          }
           Text(
             text = "Turn ${snap.juggernautTurnsSurvived}/${JuggernautEngine.SURVIVAL_TARGET_TURNS}",
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (isBossTurn) Color(0xFF67E8F9) else Color(0xFF94A3B8),
           )
@@ -1100,6 +1186,26 @@ private fun JuggernautBossHudBar(
         }
       }
 
+      // Boss turn survival progress bar
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(3.5.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(Color(0xFF1E1B2E))
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth(survivalFraction)
+              .height(3.5.dp)
+              .background(
+                Brush.horizontalGradient(
+                  listOf(Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF38BDF8))
+                )
+              )
+        )
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1114,40 +1220,74 @@ private fun JuggernautBossHudBar(
               JuggernautSkill.HELL_PATH -> Color(0xFFFB923C)
               JuggernautSkill.ILLUSIONARY_BEAM -> Color(0xFFC084FC)
             }
+          val skillIcon =
+            when (skill) {
+              JuggernautSkill.UNSTABLE_ORB -> Icons.Rounded.Bolt
+              JuggernautSkill.HELL_PATH -> Icons.Rounded.LocalFireDepartment
+              JuggernautSkill.ILLUSIONARY_BEAM -> Icons.Rounded.AutoAwesome
+            }
+          val specTag =
+            when (skill) {
+              JuggernautSkill.UNSTABLE_ORB -> "R2 • 2-6 Stun"
+              JuggernautSkill.HELL_PATH -> "5-Cell Crush"
+              JuggernautSkill.ILLUSIONARY_BEAM -> "3×3 Beam"
+            }
+          val cdFill =
+            if (cd <= 0) 1f else (1f - cd.toFloat() / skill.cooldown.toFloat()).coerceIn(0.1f, 1f)
+
           Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(11.dp),
             color =
               when {
-                isSelected -> accentColor.copy(alpha = 0.28f)
-                canCast -> Color(0xFF221C35)
-                else -> Color(0xFF15121F)
+                isSelected -> accentColor.copy(alpha = 0.26f)
+                canCast -> Color(0xFF231C38)
+                else -> Color(0xFF151221)
               },
             modifier =
               Modifier.weight(1f)
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(11.dp))
                 .border(
                   width = if (isSelected) 1.8.dp else 1.dp,
                   color =
                     when {
                       isSelected -> accentColor
-                      canCast -> accentColor.copy(alpha = 0.6f)
+                      canCast -> accentColor.copy(alpha = 0.65f)
                       else -> Color(0xFF334155)
                     },
-                  shape = RoundedCornerShape(10.dp),
+                  shape = RoundedCornerShape(11.dp),
                 )
                 .clickable(enabled = canCast) { onSelectSkill(skill) }
                 .testTag("juggernaut_skill_${skill.name.lowercase()}"),
           ) {
             Column(
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+              ) {
+                Icon(
+                  imageVector = skillIcon,
+                  contentDescription = skill.label,
+                  tint = if (canCast || isSelected) accentColor else Color(0xFF64748B),
+                  modifier = Modifier.size(13.dp),
+                )
+                Text(
+                  text = skill.shortLabel,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = if (canCast) Color.White else Color(0xFF64748B),
+                  maxLines = 1,
+                )
+              }
               Text(
-                text = skill.shortLabel,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (canCast) Color.White else Color(0xFF64748B),
+                text = specTag,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (canCast) Color(0xFFCBD5E1) else Color(0xFF475569),
                 maxLines = 1,
               )
               Text(
@@ -1159,16 +1299,34 @@ private fun JuggernautBossHudBar(
                     else -> "CD ${skill.cooldown}"
                   },
                 fontSize = 9.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color =
                   when {
                     isSelected -> accentColor
                     cd > 0 -> Color(0xFFFBBF24)
-                    canCast -> accentColor.copy(alpha = 0.85f)
+                    canCast -> accentColor.copy(alpha = 0.92f)
                     else -> Color(0xFF475569)
                   },
                 maxLines = 1,
               )
+              Box(
+                modifier =
+                  Modifier.fillMaxWidth(0.85f)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(Color(0xFF1E293B))
+              ) {
+                Box(
+                  modifier =
+                    Modifier.fillMaxWidth(cdFill)
+                      .height(2.dp)
+                      .background(
+                        if (cd > 0) Color(0xFFFBBF24).copy(alpha = 0.7f)
+                        else if (canCast) accentColor
+                        else Color(0xFF475569)
+                      )
+                )
+              }
             }
           }
         }

@@ -241,11 +241,28 @@ fun ChessBoard(
   var dragStartCell by remember { mutableStateOf<BoardCell?>(null) }
   var dragPointerPx by remember { mutableStateOf<Offset?>(null) }
   val takeoverSpinAnim = remember { Animatable(0f) }
+  val juggernautShakeAnim = remember { Animatable(0f) }
 
   LaunchedEffect(snapshot.lastRogueTakeoverVfx?.id) {
     if (snapshot.lastRogueTakeoverVfx != null) {
       takeoverSpinAnim.snapTo(0f)
       takeoverSpinAnim.animateTo(360f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
+    }
+  }
+
+  LaunchedEffect(
+    snapshot.lastHellPathVfx?.id,
+    snapshot.lastIllusionaryBeamVfx?.id,
+    snapshot.lastJuggernautHitVfx?.id,
+  ) {
+    if (
+      snapshot.gameMode == GameMode.JUGGERNAUT &&
+        (snapshot.lastHellPathVfx != null ||
+          snapshot.lastIllusionaryBeamVfx != null ||
+          snapshot.lastJuggernautHitVfx != null)
+    ) {
+      juggernautShakeAnim.snapTo(1f)
+      juggernautShakeAnim.animateTo(0f, tween(durationMillis = 340, easing = LinearEasing))
     }
   }
 
@@ -267,6 +284,12 @@ fun ChessBoard(
             val spin = takeoverSpinAnim.value
             if (spin > 0f && spin < 360f) {
               rotationZ = spin
+            }
+            val shake = juggernautShakeAnim.value
+            if (shake > 0.01f) {
+              val amp = 7.dp.toPx() * shake
+              translationX = kotlin.math.sin(shake * 42f) * amp
+              translationY = kotlin.math.cos(shake * 33f) * amp * 0.65f
             }
           }
           .shadow(elevation = 8.dp, shape = RoundedCornerShape(10.dp))
@@ -629,34 +652,46 @@ fun ChessBoard(
 
                   if (piece?.type == PieceType.JUGGERNAUT) {
                     val bossHp = (meta?.hp ?: JuggernautEngine.BOSS_MAX_HP).coerceIn(0, JuggernautEngine.BOSS_MAX_HP)
+                    val isLowHp = bossHp <= 2
                     Canvas(modifier = Modifier.fillMaxSize(0.96f)) {
-                      val strokeW = (size.minDimension * 0.085f).coerceIn(2.6f, 5.2f)
-                      val pad = strokeW * 0.6f
+                      val strokeW = (size.minDimension * 0.088f).coerceIn(2.8f, 5.4f)
+                      val pad = strokeW * 0.65f
                       val arcSize = androidx.compose.ui.geometry.Size(size.width - pad * 2f, size.height - pad * 2f)
                       val topLeft = Offset(pad, pad)
                       val totalSegments = JuggernautEngine.BOSS_MAX_HP
                       val gapDeg = 14f
                       val sweepDeg = (360f / totalSegments) - gapDeg
+                      if (isLowHp) {
+                        drawCircle(
+                          brush = Brush.radialGradient(
+                            colors = listOf(Color(0x55FF1744), Color.Transparent),
+                            center = Offset(size.width * 0.5f, size.height * 0.5f),
+                            radius = size.minDimension * 0.52f,
+                          ),
+                          radius = size.minDimension * 0.52f,
+                          center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        )
+                      }
                       for (i in 0 until totalSegments) {
                         val startDeg = -90f + i * (360f / totalSegments) + gapDeg * 0.5f
                         val isActive = i < bossHp
-                        // Subtle dark ring backing
+                        // Crisp obsidian backing track
                         drawArc(
-                          color = Color(0xAA0F172A),
+                          color = Color(0xBB0F172A),
                           startAngle = startDeg,
                           sweepAngle = sweepDeg,
                           useCenter = false,
                           topLeft = topLeft,
                           size = arcSize,
-                          style = Stroke(width = strokeW + 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                          style = Stroke(width = strokeW + 2.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
                         )
                         // Active segmented partial HP arc (glowing crimson/amber) vs depleted slate
                         drawArc(
                           color =
                             if (isActive) {
-                              if (bossHp <= 2) Color(0xFFFF1744) else Color(0xFFEF4444)
+                              if (isLowHp) Color(0xFFFF1744) else Color(0xFFEF4444)
                             } else {
-                              Color(0xFF475569).copy(alpha = 0.55f)
+                              Color(0xFF475569).copy(alpha = 0.52f)
                             },
                           startAngle = startDeg,
                           sweepAngle = sweepDeg,
@@ -667,7 +702,7 @@ fun ChessBoard(
                         )
                         if (isActive) {
                           drawArc(
-                            color = Color(0xFFFECACA).copy(alpha = 0.72f),
+                            color = (if (isLowHp) Color(0xFFFDE047) else Color(0xFFFECACA)).copy(alpha = 0.78f),
                             startAngle = startDeg + 4f,
                             sweepAngle = (sweepDeg - 8f).coerceAtLeast(4f),
                             useCenter = false,
@@ -680,12 +715,69 @@ fun ChessBoard(
                     }
                   }
 
+                  if (isTargetCandidate && juggernautTargetSkill != null) {
+                    val isCrushTarget =
+                      juggernautTargetSkill == JuggernautSkill.HELL_PATH &&
+                        piece != null &&
+                        piece.color != PieceColor.BLACK
+                    Canvas(modifier = Modifier.fillMaxSize(0.90f)) {
+                      when (juggernautTargetSkill) {
+                        JuggernautSkill.HELL_PATH -> {
+                          if (isCrushTarget) {
+                            drawCircle(
+                              color = Color(0xFFEF4444),
+                              radius = size.minDimension * 0.44f,
+                              style = Stroke(width = 2.6f),
+                            )
+                            drawCircle(
+                              color = Color(0xFFFDE047),
+                              radius = size.minDimension * 0.31f,
+                              style = Stroke(width = 1.6f),
+                            )
+                          } else {
+                            drawCircle(
+                              color = Color(0xFFFB923C).copy(alpha = 0.78f),
+                              radius = size.minDimension * 0.11f,
+                            )
+                          }
+                        }
+                        JuggernautSkill.UNSTABLE_ORB -> {
+                          val corner = size.minDimension * 0.18f
+                          val s = size.minDimension
+                          val c = Color(0xFF22D3EE).copy(alpha = 0.72f)
+                          drawLine(c, Offset(0f, 0f), Offset(corner, 0f), strokeWidth = 2f)
+                          drawLine(c, Offset(0f, 0f), Offset(0f, corner), strokeWidth = 2f)
+                          drawLine(c, Offset(s, s), Offset(s - corner, s), strokeWidth = 2f)
+                          drawLine(c, Offset(s, s), Offset(s, s - corner), strokeWidth = 2f)
+                        }
+                        JuggernautSkill.ILLUSIONARY_BEAM -> {
+                          if (piece != null && piece.color != PieceColor.BLACK) {
+                            drawCircle(
+                              color = Color(0xFFE879F9).copy(alpha = 0.85f),
+                              radius = size.minDimension * 0.42f,
+                              style = Stroke(width = 2.2f),
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+
                   if (isStunnedCell && piece != null) {
+                    val isOvercharged = stunTurns >= 4
                     Box(
                       modifier =
                         Modifier.align(Alignment.TopStart)
                           .padding(1.dp)
-                          .background(Color(0xDD0369A1), RoundedCornerShape(4.dp))
+                          .background(
+                            if (isOvercharged) Color(0xEE6B21A8) else Color(0xDD0369A1),
+                            RoundedCornerShape(4.dp),
+                          )
+                          .border(
+                            width = 0.8.dp,
+                            color = if (isOvercharged) Color(0xFFE879F9) else Color(0xFF7DD3FC),
+                            shape = RoundedCornerShape(4.dp),
+                          )
                           .padding(horizontal = 2.5.dp, vertical = 0.5.dp)
                     ) {
                       Text(
@@ -693,7 +785,7 @@ fun ChessBoard(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = (squareSideDp.value * 0.17f).coerceIn(6.5f, 9f).sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFDE047),
+                        color = if (isOvercharged) Color(0xFFFEF08A) else Color(0xFFFDE047),
                       )
                     }
                   }

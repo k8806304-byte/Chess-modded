@@ -51,6 +51,13 @@ data class HellPathVfxEvent(
   val id: Long,
   val path: List<BoardCell>,
   val crushedCell: BoardCell? = null,
+  val shovedCells: List<Pair<BoardCell, BoardCell>> = emptyList(),
+)
+
+data class ScourgeRecoilVfxEvent(
+  val id: Long,
+  val fireCell: BoardCell,
+  val bouncedToCell: BoardCell,
 )
 
 data class IllusionaryBeamVfxEvent(
@@ -381,6 +388,7 @@ object JuggernautEngine {
 
     // 3. Normal move — check if destination has Scourge Flaming Fire -> recoil 1 cell away!
     var landingCell = move.to
+    var lastScourgeRecoil = state.lastScourgeRecoilVfx
     val fireTurns = state.scourgeFireTurns[move.to] ?: 0
     if (fireTurns > 0) {
       val stepDr = (move.to.row - move.from.row).sign
@@ -394,6 +402,8 @@ object JuggernautEngine {
         } else {
           move.from
         }
+      nextVfxSeq += 1L
+      lastScourgeRecoil = ScourgeRecoilVfxEvent(nextVfxSeq, fireCell = move.to, bouncedToCell = landingCell)
     }
 
     val placedPiece = move.promotion?.let { Piece(mover.color, it) } ?: mover
@@ -418,6 +428,7 @@ object JuggernautEngine {
       state = state.copy(
         orbTetheredCells = nextTethers,
         lastOrbDisconnectVfx = lastOrbDisconnect,
+        lastScourgeRecoilVfx = lastScourgeRecoil,
       ),
       board = grid.map { it.toList() },
       meta = meta,
@@ -430,7 +441,21 @@ object JuggernautEngine {
     )
   }
 
-  /** Skill 1: Unstable Orb — stays at [orbCell], zapping enemies within 2 cells for randomized 2–6 stun turns until all tendrils finish. */
+  /** Returns all in-bounds cells within range [ORB_ZAP_RANGE] of [orbCell] (5x5 containment field). */
+  fun orbFieldCells(orbCell: BoardCell): List<BoardCell> {
+    val cells = mutableListOf<BoardCell>()
+    for (r in (orbCell.row - ORB_ZAP_RANGE)..(orbCell.row + ORB_ZAP_RANGE)) {
+      for (c in (orbCell.col - ORB_ZAP_RANGE)..(orbCell.col + ORB_ZAP_RANGE)) {
+        if (inBounds(r, c)) cells.add(BoardCell(r, c))
+      }
+    }
+    return cells
+  }
+
+  /**
+   * Skill 1: Unstable Orb — stays at [orbCell], zapping enemies within 2 cells for randomized 2–6 stun turns
+   * (point-blank range <= 1 enemies suffer Overcharge: 4–6 stun turns) until all tendrils finish.
+   */
   fun executeUnstableOrb(
     state: MultiSnapshot,
     orbCell: BoardCell,
@@ -441,6 +466,15 @@ object JuggernautEngine {
 
     val bossCell = findBossCell(state.board) ?: orbCell
     val meta = state.cellMeta.toMutableMap()
+    var nextSeq = state.vfxSeq
+    var lastOrbDisconnect = state.lastOrbDisconnectVfx
+    val prevOrb = state.activeOrbCell
+    if (prevOrb != null && state.orbTetheredCells.isNotEmpty()) {
+      val prevLast = state.orbTetheredCells.last()
+      nextSeq += 1L
+      lastOrbDisconnect = OrbDisconnectVfxEvent(nextSeq, prevOrb, prevLast, prevLast)
+    }
+
     val zapped = mutableListOf<BoardCell>()
     val stunMap = mutableMapOf<BoardCell, Int>()
     for (r in 0 until BOARD_SIZE) {
@@ -451,7 +485,8 @@ object JuggernautEngine {
           if (dist <= ORB_ZAP_RANGE) {
             val targetCell = BoardCell(r, c)
             val prev = meta[targetCell] ?: PieceMeta()
-            val stunLevel = rng.nextInt(ORB_STUN_MIN_TURNS, ORB_STUN_MAX_TURNS + 1)
+            val minStun = if (dist <= 1) 4 else ORB_STUN_MIN_TURNS
+            val stunLevel = rng.nextInt(minStun, ORB_STUN_MAX_TURNS + 1)
             meta[targetCell] = prev.copy(stunTurns = stunLevel)
             zapped.add(targetCell)
             stunMap[targetCell] = stunLevel
@@ -460,7 +495,7 @@ object JuggernautEngine {
       }
     }
 
-    val nextSeq = state.vfxSeq + 1L
+    nextSeq += 1L
     val nextCds = state.juggernautSkillCooldowns.toMutableMap()
     nextCds[JuggernautSkill.UNSTABLE_ORB] = JuggernautSkill.UNSTABLE_ORB.cooldown
 
@@ -469,6 +504,7 @@ object JuggernautEngine {
         juggernautSkillCooldowns = nextCds,
         activeOrbCell = orbCell,
         orbTetheredCells = zapped.toSet(),
+        lastOrbDisconnectVfx = lastOrbDisconnect,
         lastUnstableOrbVfx = UnstableOrbVfxEvent(nextSeq, orbCell, zapped, fromCell = bossCell, stunTurnsByCell = stunMap),
       ),
       board = state.board,
@@ -557,7 +593,10 @@ object JuggernautEngine {
     return valid
   }
 
-  /** Skill 2: Hell Path — charges in a straight/diagonal direction (max 5 cells), crushing a blocker at final cell & leaving 4-turn violent fire. */
+  /**
+   * Skill 2: Hell Path — charges in a straight/diagonal direction (max 5 cells), crushing a blocker at final cell,
+   * unleashing a seismic impact shove on orthogonally adjacent enemies, and leaving 4-turn violent fire.
+   */
   fun executeHellPath(state: MultiSnapshot, targetCell: BoardCell): MultiSnapshot? {
     if (!canUseSkill(state, JuggernautSkill.HELL_PATH)) return null
     val bossCell = findBossCell(state.board) ?: return null
@@ -588,6 +627,37 @@ object JuggernautEngine {
     grid[dest.row][dest.col] = bossPiece
     meta[dest] = bossMeta
 
+    // Seismic shockwave: shove orthogonally adjacent non-Boss enemies 1 cell outward if space is empty
+    val shovedList = mutableListOf<Pair<BoardCell, BoardCell>>()
+    val orthoDirs = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+    for ((dr, dc) in orthoDirs) {
+      val adjR = dest.row + dr
+      val adjC = dest.col + dc
+      if (!inBounds(adjR, adjC)) continue
+      val adjCell = BoardCell(adjR, adjC)
+      val adjPiece = grid[adjR][adjC] ?: continue
+      if (adjPiece.color == PieceColor.BLACK) continue
+      val pushR = adjR + dr
+      val pushC = adjC + dc
+      if (!inBounds(pushR, pushC) || grid[pushR][pushC] != null) continue
+      val pushCell = BoardCell(pushR, pushC)
+      grid[pushR][pushC] = adjPiece
+      grid[adjR][adjC] = null
+      val adjMeta = meta.remove(adjCell)
+      if (adjMeta != null) meta[pushCell] = adjMeta
+      shovedList.add(adjCell to pushCell)
+      if (state.activeOrbCell != null && adjCell in nextTethers) {
+        nextTethers.remove(adjCell)
+        val dist = maxOf(abs(pushCell.row - state.activeOrbCell.row), abs(pushCell.col - state.activeOrbCell.col))
+        if (dist > ORB_ZAP_RANGE) {
+          nextSeq += 1L
+          lastOrbDisconnect = OrbDisconnectVfxEvent(nextSeq, state.activeOrbCell, adjCell, pushCell)
+        } else {
+          nextTethers.add(pushCell)
+        }
+      }
+    }
+
     // Leave behind violent Scourge flaming-hot fire on start + all intermediate squares traversed (4 turns)
     val nextFire = state.scourgeFireTurns.toMutableMap()
     nextFire[bossCell] = SCOURGE_FIRE_DURATION
@@ -604,7 +674,7 @@ object JuggernautEngine {
         juggernautSkillCooldowns = nextCds,
         orbTetheredCells = nextTethers,
         lastOrbDisconnectVfx = lastOrbDisconnect,
-        lastHellPathVfx = HellPathVfxEvent(nextSeq, fullTrail, crushedCell = crushedCell),
+        lastHellPathVfx = HellPathVfxEvent(nextSeq, fullTrail, crushedCell = crushedCell, shovedCells = shovedList),
       ),
       board = grid.map { it.toList() },
       meta = meta,

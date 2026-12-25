@@ -167,6 +167,7 @@ data class MultiSnapshot(
   val lastUnstableOrbVfx: UnstableOrbVfxEvent? = null,
   val lastOrbDisconnectVfx: OrbDisconnectVfxEvent? = null,
   val lastHellPathVfx: HellPathVfxEvent? = null,
+  val lastScourgeRecoilVfx: ScourgeRecoilVfxEvent? = null,
   val lastIllusionaryBeamVfx: IllusionaryBeamVfxEvent? = null,
   val lastJuggernautHitVfx: JuggernautHitVfxEvent? = null,
   val lastIllusionTriggeredVfx: IllusionTriggeredVfxEvent? = null,

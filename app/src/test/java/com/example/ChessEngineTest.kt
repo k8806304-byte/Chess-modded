@@ -303,6 +303,60 @@ class ChessEngineTest {
   }
 
   @Test
+  fun juggernautUpgrades_orbOverchargeReplacement_hellPathSeismicShove_andScourgeRecoilVfx() {
+    // 1. Point-blank Overcharge (dist <= 1 -> stun 4..6) + Orb 5x5 field + clean replacement disconnect
+    var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[3][4] = Piece(PieceColor.WHITE, PieceType.PAWN) // dist 1 from (4,4) -> Overcharge 4..6 stun
+    grid[6][6] = Piece(PieceColor.WHITE, PieceType.ROOK) // dist 2 from (4,4) -> 2..6 stun
+    snap =
+      snap.copy(
+        board = grid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 5)),
+        turn = PieceColor.BLACK,
+      )
+    assertEquals(25, com.example.chess.JuggernautEngine.orbFieldCells(BoardCell(4, 4)).size)
+    val afterOrb1 = com.example.chess.JuggernautEngine.executeUnstableOrb(snap, BoardCell(4, 4), kotlin.random.Random(11))!!
+    val pointBlankStun = afterOrb1.cellMeta[BoardCell(3, 4)]?.stunTurns ?: 0
+    assertTrue("Expected point-blank stun in 4..6, got $pointBlankStun", pointBlankStun in 4..6)
+
+    // Cast a second Orb cleanly disconnects old tethers via lastOrbDisconnectVfx
+    val readyForOrb2 = afterOrb1.copy(juggernautSkillCooldowns = emptyMap(), turn = PieceColor.BLACK)
+    val afterOrb2 = com.example.chess.JuggernautEngine.executeUnstableOrb(readyForOrb2, BoardCell(2, 2), kotlin.random.Random(12))!!
+    assertEquals(BoardCell(2, 2), afterOrb2.activeOrbCell)
+    assertNotNull(afterOrb2.lastOrbDisconnectVfx)
+
+    // 2. Hell Path Seismic Shockwave shoves orthogonally adjacent White piece 1 cell away & emits shovedCells
+    val hpGrid = List(8) { MutableList<Piece?>(8) { null } }
+    hpGrid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    hpGrid[3][4] = Piece(PieceColor.WHITE, PieceType.PAWN) // crushed at final destination (3,4)
+    hpGrid[3][5] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // orthogonally adjacent -> shoved to (3,6)!
+    val hpSnap =
+      snap.copy(
+        board = hpGrid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 5)),
+        turn = PieceColor.BLACK,
+      )
+    val afterHell = com.example.chess.JuggernautEngine.executeHellPath(hpSnap, BoardCell(3, 4))!!
+    assertEquals(PieceType.JUGGERNAUT, afterHell.board[3][4]?.type)
+    assertNull(afterHell.board[3][5])
+    assertEquals(PieceType.KNIGHT, afterHell.board[3][6]?.type)
+    assertEquals(listOf(BoardCell(3, 5) to BoardCell(3, 6)), afterHell.lastHellPathVfx?.shovedCells)
+
+    // 3. Stepping onto Scourge fire emits ScourgeRecoilVfxEvent and bounces back 1 cell
+    val rookGrid = afterHell.board.map { it.toMutableList() }.toMutableList()
+    rookGrid[2][3] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    val fireSnap = afterHell.copy(board = rookGrid.map { it.toList() }, turn = PieceColor.WHITE)
+    val walkIntoFire =
+      MultiplayerChessEngine.legalMovesFrom(fireSnap, BoardCell(2, 3)).first { it.to == BoardCell(2, 4) }
+    val afterRecoil = MultiplayerChessEngine.applyMove(fireSnap, walkIntoFire)
+    assertEquals(PieceType.ROOK, afterRecoil.board[2][3]?.type)
+    assertEquals(BoardCell(2, 4), afterRecoil.lastScourgeRecoilVfx?.fireCell)
+    assertEquals(BoardCell(2, 3), afterRecoil.lastScourgeRecoilVfx?.bouncedToCell)
+  }
+
+  @Test
   fun abilityBuilder_stunAndSwirl_resolveDirectionalRangerAndModes() {
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     val caster = BoardCell(6, 4)
