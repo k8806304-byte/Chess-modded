@@ -77,6 +77,8 @@ import com.example.chess.ArcaneSummonOption
 import com.example.chess.BoardCell
 import com.example.chess.BrilliantMoveEvent
 import com.example.chess.GameMode
+import com.example.chess.JuggernautEngine
+import com.example.chess.JuggernautSkill
 import com.example.chess.MedievalMoveKind
 import com.example.chess.MultiMove
 import com.example.chess.MultiSnapshot
@@ -166,34 +168,6 @@ fun ChessBoard(
   onDismissBrilliantVideo: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  if (snapshot.gameMode == GameMode.MEDIEVAL) {
-    MedievalRtsBoard(
-      snapshot = snapshot,
-      selectedCell = selectedCell,
-      legalMovesForSelection = legalMovesForSelection,
-      abilityMenuCell = abilityMenuCell,
-      abilityMenuPage = abilityMenuPage,
-      pendingTargeting = pendingTargeting,
-      boardTheme = boardTheme,
-      boardTag = boardTag,
-      isCarriageUnloadRange = isCarriageUnloadRange,
-      carriageUnloadIndex = carriageUnloadIndex,
-      customModelsById = customModelsById,
-      universalAbilitiesFor = universalAbilitiesFor,
-      onCellTap = onCellTap,
-      onPieceLongHold = onPieceLongHold,
-      onCastCustomAbility = onCastCustomAbility,
-      onDismissAbilityMenu = onDismissAbilityMenu,
-      onEndMedievalTurn = onEndMedievalTurn,
-      brilliantMoveEvent = brilliantMoveEvent,
-      showBrilliantVideo = showBrilliantVideo,
-      isGamePaused = isGamePaused,
-      onDismissBrilliantVideo = onDismissBrilliantVideo,
-      modifier = modifier,
-    )
-    return
-  }
-
   val gridSize = snapshot.gridSizeRows
   val legalMap = legalMovesForSelection.associateBy { it.to }
   val checkedKings =
@@ -215,8 +189,7 @@ fun ChessBoard(
             PieceColor.SKY_BLUE -> 270f
             else -> 0f
           }
-        GameMode.DUEL_3P,
-        GameMode.MEDIEVAL -> 0f
+        GameMode.JUGGERNAUT -> 0f
       }
     }
 
@@ -457,9 +430,19 @@ fun ChessBoard(
                 val legalMove = legalMap[cell]
                 val isCheckedKing = cell in checkedKings
                 val isFrozenCell = (meta?.frozenTurns ?: 0) > 0
+                val stunTurns = meta?.stunTurns ?: 0
+                val isStunnedCell = stunTurns > 0
+                val scourgeFireTurns =
+                  if (snapshot.gameMode == GameMode.JUGGERNAUT) snapshot.scourgeFireTurns[cell] ?: 0 else 0
+                val isScourgeFire = scourgeFireTurns > 0
+                val isIllusionVisible =
+                  snapshot.gameMode == GameMode.JUGGERNAUT &&
+                    meta?.isIllusion == true &&
+                    snapshot.turn == PieceColor.BLACK
                 val isDragOrigin = dragStartCell == cell
                 val isTargetCandidate = pendingTargeting?.candidateCells?.contains(cell) == true
                 val isTargetChosen = pendingTargeting?.chosenCells?.contains(cell) == true
+                val juggernautTargetSkill = (pendingTargeting as? PendingTargeting.JuggernautSkillTarget)?.skill
 
                 Box(
                   modifier =
@@ -481,6 +464,38 @@ fun ChessBoard(
                         } else Modifier
                       )
                       .then(
+                        if (isScourgeFire) {
+                          Modifier.background(
+                            Brush.radialGradient(
+                              colors =
+                                listOf(
+                                  Color(0xFFFACC15).copy(alpha = 0.65f),
+                                  Color(0xFFEA580C).copy(alpha = 0.55f),
+                                  Color(0xFF991B1B).copy(alpha = 0.45f),
+                                )
+                            )
+                          ).border(width = 1.4.dp, color = Color(0xFFFB923C))
+                        } else Modifier
+                      )
+                      .then(
+                        if (isStunnedCell) {
+                          Modifier.background(Color(0xFFFACC15).copy(alpha = 0.22f))
+                            .border(width = 1.8.dp, color = Color(0xFF38BDF8))
+                        } else Modifier
+                      )
+                      .then(
+                        if (isIllusionVisible) {
+                          Modifier.border(
+                            width = 2.dp,
+                            brush =
+                              Brush.linearGradient(
+                                colors = listOf(Color(0xFF22D3EE), Color(0xFFE879F9), Color(0xFFFACC15))
+                              ),
+                            shape = androidx.compose.ui.graphics.RectangleShape,
+                          )
+                        } else Modifier
+                      )
+                      .then(
                         if (isCustomSlotSelected) {
                           Modifier.background(AmberGold.copy(alpha = 0.36f))
                             .border(width = 2.dp, color = AmberGold)
@@ -494,11 +509,27 @@ fun ChessBoard(
                       )
                       .then(
                         if (isTargetCandidate) {
-                          Modifier.background(AmberGold.copy(alpha = if (isTargetChosen) 0.44f else 0.20f))
-                            .border(
-                              width = if (isTargetChosen) 2.dp else 1.2.dp,
-                              color = if (isTargetChosen) Color(0xFF34D399) else AmberGold,
+                          val targetColor =
+                            when (juggernautTargetSkill) {
+                              JuggernautSkill.UNSTABLE_ORB -> Color(0xFF22D3EE)
+                              JuggernautSkill.HELL_PATH -> Color(0xFFFB923C)
+                              JuggernautSkill.ILLUSIONARY_BEAM -> Color(0xFFC084FC)
+                              null -> AmberGold
+                            }
+                          Modifier.background(
+                            targetColor.copy(
+                              alpha =
+                                when {
+                                  isTargetChosen -> 0.44f
+                                  juggernautTargetSkill == JuggernautSkill.HELL_PATH -> 0.32f
+                                  juggernautTargetSkill != null -> 0.14f
+                                  else -> 0.20f
+                                }
                             )
+                          ).border(
+                            width = if (isTargetChosen || juggernautTargetSkill == JuggernautSkill.HELL_PATH) 1.8.dp else 1.dp,
+                            color = if (isTargetChosen) Color(0xFF34D399) else targetColor.copy(alpha = 0.78f),
+                          )
                         } else Modifier
                       )
                       .then(
@@ -589,6 +620,65 @@ fun ChessBoard(
                       drawRewrittenMarker(
                         center = Offset(size.width * 0.5f, size.height * 0.5f),
                         radius = size.minDimension * 0.46f,
+                      )
+                    }
+                  }
+
+                  if (isScourgeFire) {
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.BottomEnd)
+                          .padding(1.dp)
+                          .background(Color(0xCC7C2D12), RoundedCornerShape(4.dp))
+                          .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                    ) {
+                      Text(
+                        text = "$scourgeFireTurns",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (squareSideDp.value * 0.19f).coerceIn(7f, 10f).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFEF08A),
+                      )
+                    }
+                  }
+
+                  if (piece?.type == PieceType.JUGGERNAUT) {
+                    val bossHp = (meta?.hp ?: JuggernautEngine.BOSS_MAX_HP).coerceIn(0, JuggernautEngine.BOSS_MAX_HP)
+                    Row(
+                      modifier =
+                        Modifier.align(Alignment.TopCenter)
+                          .padding(top = 1.5.dp, start = 2.dp, end = 2.dp)
+                          .background(Color(0xCC0F172A), RoundedCornerShape(4.dp))
+                          .padding(horizontal = 2.dp, vertical = 1.5.dp),
+                      horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                    ) {
+                      for (pip in 1..JuggernautEngine.BOSS_MAX_HP) {
+                        Box(
+                          modifier =
+                            Modifier.size(width = (squareSideDp * 0.12f).coerceIn(3.dp, 6.dp), height = 3.5.dp)
+                              .background(
+                                if (pip <= bossHp) Color(0xFFEF4444) else Color(0xFF334155),
+                                RoundedCornerShape(1.dp),
+                              )
+                        )
+                      }
+                    }
+                  }
+
+                  if (isStunnedCell && piece != null) {
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.TopStart)
+                          .padding(1.dp)
+                          .background(Color(0xDD0369A1), RoundedCornerShape(4.dp))
+                          .padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+                    ) {
+                      Text(
+                        text = "⚡$stunTurns",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = (squareSideDp.value * 0.17f).coerceIn(6.5f, 9f).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFDE047),
                       )
                     }
                   }
@@ -688,6 +778,13 @@ fun ChessBoard(
           },
           cellRadiusPx = squareSidePx * 0.45f,
         )
+
+        if (snapshot.gameMode == GameMode.JUGGERNAUT) {
+          JuggernautVfxOverlay(
+            snapshot = snapshot,
+            boardFlipped = false,
+          )
+        }
       }
 
       // Sibling Overlay Box for Custom Slot Mini Hotbar ("Remove")
@@ -966,7 +1063,6 @@ private fun MedievalRtsBoard(
   val rows = snapshot.gridSizeRows
   val cols = snapshot.gridCols
   val legalMap = legalMovesForSelection.associateBy { it.to }
-  val recruitTargeting = pendingTargeting as? PendingTargeting.MedievalRecruitCell
   val allDropoffCells = remember(snapshot.resourceDropoffs) {
     snapshot.resourceDropoffs.values.flatten().toSet()
   }
@@ -1026,19 +1122,6 @@ private fun MedievalRtsBoard(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFFA7F3D0),
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-              )
-            }
-          } else if (recruitTargeting != null) {
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = Color(0xFF14532D),
-            ) {
-              Text(
-                text = "Place ${recruitTargeting.option.label}",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF86EFAC),
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
               )
             }
@@ -1297,7 +1380,7 @@ private fun MedievalRtsBoard(
                   val fallen = snapshot.fallenPieces[cell]
                   val meta = snapshot.cellMeta[cell]
                   val legalMove = legalMap[cell]
-                  val isRecruitTarget = recruitTargeting != null && cell in recruitTargeting.validCells
+                  val isRecruitTarget = false
 
                   val isTargetCandidate = pendingTargeting?.candidateCells?.contains(cell) == true
                   val isTargetChosen = pendingTargeting?.chosenCells?.contains(cell) == true

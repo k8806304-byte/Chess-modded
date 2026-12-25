@@ -2,10 +2,9 @@ package com.example.chess
 
 enum class GameMode(val label: String, val playerCount: Int) {
   DUEL_2P("2P Duel", 2),
-  DUEL_3P("3P Hex", 3),
   DUEL_4P("4P Square", 4),
   CUSTOM("Custom", 2),
-  MEDIEVAL("Medieval Type", 2),
+  JUGGERNAUT("Juggernaut", 2),
   CHECKERS("Checkers", 2),
   ;
 
@@ -13,7 +12,7 @@ enum class GameMode(val label: String, val playerCount: Int) {
     get() = this == DUEL_2P || this == CUSTOM
 
   val showsRankFileLabels: Boolean
-    get() = this == DUEL_2P || this == CUSTOM || this == CHECKERS
+    get() = this == DUEL_2P || this == CUSTOM || this == JUGGERNAUT || this == CHECKERS
 }
 
 enum class PieceColor(val displayName: String) {
@@ -54,6 +53,7 @@ enum class PieceType(val materialValue: Int, val sanLetter: String) {
   ARCHER(4, "Ar"),
   CHECKER_MAN(1, "Cm"),
   CHECKER_KING(3, "Ck"),
+  JUGGERNAUT(0, "J"),
   CUSTOM(5, "C"),
 }
 
@@ -77,6 +77,8 @@ data class PieceMeta(
   val carriedBoxes: Int = 0,
   val reviveCooldown: Int = 0,
   val frozenTurns: Int = 0,
+  val stunTurns: Int = 0,
+  val isIllusion: Boolean = false,
   val cooldowns: AbilityCooldownState = AbilityCooldownState(),
   val customCooldowns: Map<String, Int> = emptyMap(),
   val castCooldownKeysThisTurn: Set<String> = emptySet(),

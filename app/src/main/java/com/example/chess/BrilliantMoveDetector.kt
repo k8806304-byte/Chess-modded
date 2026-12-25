@@ -64,7 +64,8 @@ object BrilliantMoveDetector {
       PieceType.KING -> 100
       PieceType.BARRICADE,
       PieceType.WALL,
-      PieceType.GATE -> 0
+      PieceType.GATE,
+      PieceType.JUGGERNAUT -> 0
     }
 
   fun pieceDisplayName(type: PieceType): String =
@@ -87,6 +88,7 @@ object BrilliantMoveDetector {
       PieceType.BARRICADE -> "Barricade"
       PieceType.WALL -> "Wall"
       PieceType.GATE -> "Gate"
+      PieceType.JUGGERNAUT -> "Juggernaut"
     }
 
   private fun pieceLetter(type: PieceType): String =
@@ -102,6 +104,7 @@ object BrilliantMoveDetector {
       PieceType.CARRIAGE -> "C"
       PieceType.MEDIC -> "M"
       PieceType.ARCHER -> "A"
+      PieceType.JUGGERNAUT -> "J"
       PieceType.CUSTOM -> "★"
       else -> ""
     }
@@ -137,8 +140,8 @@ object BrilliantMoveDetector {
     move: MultiMove,
     eventId: Long,
   ): BrilliantMoveEvent? {
-    // Checkers and non-combat walls/kings aren't classic chess brilliancies
-    if (prevSnap.gameMode == GameMode.CHECKERS || prevSnap.gameMode == GameMode.DUEL_3P) return null
+    // Checkers and Juggernaut boss mode aren't classic chess brilliancies
+    if (prevSnap.gameMode == GameMode.CHECKERS || prevSnap.gameMode == GameMode.JUGGERNAUT) return null
     val movedType = move.piece.type
     val pVal = pieceValue(movedType)
     if (movedType == PieceType.KING || pVal < 3) return null

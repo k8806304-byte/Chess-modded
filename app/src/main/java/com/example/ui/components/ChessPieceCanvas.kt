@@ -124,6 +124,7 @@ fun DrawScope.drawChessPiece(
       PieceType.ARCHER -> drawArcher(fill, stroke, detail, strokeStyle, detailStroke)
       PieceType.CHECKER_MAN -> drawCheckerMan(fill, stroke, detail, strokeStyle)
       PieceType.CHECKER_KING -> drawCheckerKing(fill, stroke, strokeStyle, detailStroke, alpha)
+      PieceType.JUGGERNAUT -> drawJuggernaut(strokeStyle, alpha)
       PieceType.CUSTOM -> drawCustomFallback(fill, stroke, detail, strokeStyle, detailStroke, alpha)
     }
   }
@@ -156,6 +157,61 @@ private fun DrawScope.drawPawn(
 
   drawLine(detail, Offset(35f, 77f), Offset(65f, 77f), strokeWidth = 2.4f)
   drawLine(detail, Offset(42f, 49f), Offset(58f, 49f), strokeWidth = detailStroke.width)
+}
+
+private fun DrawScope.drawJuggernaut(
+  strokeStyle: Stroke,
+  alpha: Float,
+) {
+  val armorDark = Color(0xFF1A1026).copy(alpha = alpha)
+  val armorRim = Color(0xFFA855F7).copy(alpha = alpha)
+  val coreGlow = Color(0xFFFF4D6D).copy(alpha = alpha)
+  val visorGlow = Color(0xFF38BDF8).copy(alpha = alpha)
+
+  // Heavy fortress base & broad armored torso
+  val body =
+    Path().apply {
+      moveTo(16f, 86f)
+      lineTo(84f, 86f)
+      lineTo(82f, 74f)
+      lineTo(76f, 68f)
+      lineTo(79f, 38f)
+      lineTo(70f, 30f)
+      lineTo(74f, 16f)
+      lineTo(61f, 22f)
+      lineTo(50f, 12f)
+      lineTo(39f, 22f)
+      lineTo(26f, 16f)
+      lineTo(30f, 30f)
+      lineTo(21f, 38f)
+      lineTo(24f, 68f)
+      lineTo(18f, 74f)
+      close()
+    }
+  drawPath(body, armorDark)
+  drawPath(body, armorRim, style = Stroke(width = 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+  // Shoulder pauldrons
+  drawCircle(color = Color(0xFF2B183D).copy(alpha = alpha), radius = 10f, center = Offset(24f, 48f))
+  drawCircle(color = armorRim, radius = 10f, center = Offset(24f, 48f), style = Stroke(width = 2.6f))
+  drawCircle(color = Color(0xFF2B183D).copy(alpha = alpha), radius = 10f, center = Offset(76f, 48f))
+  drawCircle(color = armorRim, radius = 10f, center = Offset(76f, 48f), style = Stroke(width = 2.6f))
+
+  // Glowing helmet visor
+  drawRoundRect(
+    color = visorGlow,
+    topLeft = Offset(34f, 32f),
+    size = Size(32f, 7.5f),
+    cornerRadius = CornerRadius(4f, 4f),
+  )
+
+  // Molten unstable reactor core on chest
+  drawCircle(color = coreGlow.copy(alpha = 0.35f * alpha), radius = 14f, center = Offset(50f, 58f))
+  drawCircle(color = coreGlow, radius = 8.5f, center = Offset(50f, 58f))
+  drawCircle(color = Color(0xFFFFE4E6).copy(alpha = alpha), radius = 3.5f, center = Offset(50f, 58f))
+
+  // Base iron trim
+  drawLine(armorRim, Offset(20f, 78f), Offset(80f, 78f), strokeWidth = strokeStyle.width * 0.85f)
 }
 
 private fun DrawScope.drawRook(

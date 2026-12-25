@@ -10,9 +10,10 @@ import com.example.chess.BrilliantMoveEvent
 import com.example.chess.ChessEngine
 import com.example.chess.GameMode
 import com.example.chess.GameResult
+import com.example.chess.JuggernautEngine
+import com.example.chess.JuggernautSkill
 import com.example.chess.MatchStats
 import com.example.chess.MaterialSummary
-import com.example.chess.MedievalRecruitOption
 import com.example.chess.MultiMove
 import com.example.chess.MultiSnapshot
 import com.example.chess.MultiplayerChessEngine
@@ -223,8 +224,8 @@ sealed interface PendingTargeting {
       get() = emptySet()
   }
 
-  data class MedievalRecruitCell(
-    val option: MedievalRecruitOption,
+  data class JuggernautSkillTarget(
+    val skill: JuggernautSkill,
     val validCells: Set<BoardCell>,
   ) : PendingTargeting {
     override val candidateCells: Set<BoardCell>
@@ -473,8 +474,8 @@ class ChessViewModel : ViewModel() {
       tappedPiece.type != PieceType.WALL &&
       tappedPiece.type != PieceType.GATE
     ) {
-      // Frozen pieces cannot be clicked or interacted with until thawed
-      if ((snap.cellMeta[cell]?.frozenTurns ?: 0) > 0) {
+      // Frozen or Stunned pieces cannot be clicked or interacted with until thawed/recovered
+      if ((snap.cellMeta[cell]?.frozenTurns ?: 0) > 0 || (snap.cellMeta[cell]?.stunTurns ?: 0) > 0) {
         return
       }
 
@@ -482,7 +483,7 @@ class ChessViewModel : ViewModel() {
       if (snap.arcaneMode &&
         tappedPiece.type == PieceType.KING &&
         snap.turn !in snap.rogueColors &&
-        snap.gameMode != GameMode.MEDIEVAL &&
+        snap.gameMode != GameMode.JUGGERNAUT &&
         snap.gameMode != GameMode.CHECKERS
       ) {
         kingTapStreakCount = if (kingTapStreakCell == cell) kingTapStreakCount + 1 else 1
@@ -513,30 +514,13 @@ class ChessViewModel : ViewModel() {
       }
 
       if (selected == cell) {
-        val cMeta = snap.cellMeta[cell]
-        val cargoCount = kotlin.math.max(cMeta?.carriagePassengers ?: 0, cMeta?.carriageCargo?.size ?: 0)
-        if (snap.gameMode == GameMode.MEDIEVAL &&
-          tappedPiece.type == PieceType.CARRIAGE &&
-          cargoCount > 0
-        ) {
-          val nextIdx = if (state.isCarriageUnloadRange) (state.carriageUnloadIndex + 1) % cargoCount else 0
-          val unloadMoves = MultiplayerChessEngine.medievalUnloadMovesForCarriage(snap, cell, nextIdx)
-          _uiState.update {
-            it.copy(
-              isCarriageUnloadRange = true,
-              carriageUnloadIndex = nextIdx,
-              legalMovesForSelection = unloadMoves,
-            )
-          }
-        } else {
-          _uiState.update {
-            it.copy(
-              selectedCell = null,
-              legalMovesForSelection = emptyList(),
-              isCarriageUnloadRange = false,
-              carriageUnloadIndex = 0,
-            )
-          }
+        _uiState.update {
+          it.copy(
+            selectedCell = null,
+            legalMovesForSelection = emptyList(),
+            isCarriageUnloadRange = false,
+            carriageUnloadIndex = 0,
+          )
         }
       } else if (state.isCarriageUnloadRange) {
         // Clicking anywhere except the Carriage or a valid dropoff cancels unload mode & selection
@@ -837,14 +821,14 @@ class ChessViewModel : ViewModel() {
         if (updated != null) commitAbilitySnapshot(state, updated)
       }
 
-      is PendingTargeting.MedievalRecruitCell -> {
+      is PendingTargeting.JuggernautSkillTarget -> {
         if (cell !in targeting.validCells) return
         val updated =
-          MultiplayerChessEngine.executeMedievalRecruit(
-            state = snap,
-            option = targeting.option,
-            targetCell = cell,
-          )
+          when (targeting.skill) {
+            JuggernautSkill.UNSTABLE_ORB -> JuggernautEngine.executeUnstableOrb(snap, cell)
+            JuggernautSkill.HELL_PATH -> JuggernautEngine.executeHellPath(snap, cell)
+            JuggernautSkill.ILLUSIONARY_BEAM -> JuggernautEngine.executeIllusionaryBeam(snap, cell)
+          }
         if (updated != null) commitAbilitySnapshot(state, updated)
       }
     }
@@ -863,7 +847,7 @@ class ChessViewModel : ViewModel() {
     ) {
       return
     }
-    if ((snap.cellMeta[from]?.frozenTurns ?: 0) > 0) return
+    if ((snap.cellMeta[from]?.frozenTurns ?: 0) > 0 || (snap.cellMeta[from]?.stunTurns ?: 0) > 0) return
     val modelsById = state.customModels.associateBy { it.id }
     val universalMovements = state.universalMovementsByPieceType()
     val legal = MultiplayerChessEngine.legalMovesFrom(snap, from, modelsById, universalMovements).filter { it.to == to }
@@ -1376,11 +1360,7 @@ class ChessViewModel : ViewModel() {
         )
       }
     } else {
-      val preferredMove =
-        matchingMoves.firstOrNull { it.moveKind == com.example.chess.MedievalMoveKind.REVIVE_ALLY }
-          ?: matchingMoves.firstOrNull { it.moveKind == com.example.chess.MedievalMoveKind.BOARD_CARRIAGE }
-          ?: matchingMoves.first()
-      commitMove(preferredMove)
+      commitMove(matchingMoves.first())
     }
   }
 
@@ -1494,72 +1474,61 @@ class ChessViewModel : ViewModel() {
     ensureClockRunning()
   }
 
-  fun toggleMedievalRecruitMenu(color: PieceColor) {
-    _uiState.update { state ->
-      val snap = state.multiSnapshot
-      if (snap.gameMode != GameMode.MEDIEVAL || snap.isTerminal || snap.turn != color) {
-        state.copy(medievalRecruitMenuColor = null)
-      } else {
-        state.copy(
-          medievalRecruitMenuColor = if (state.medievalRecruitMenuColor == color) null else color
-        )
+  fun startJuggernautSkill(skill: JuggernautSkill) {
+    val state = _uiState.value
+    val snap = state.multiSnapshot
+    if (!JuggernautEngine.canUseSkill(snap, skill) || state.isPaused) return
+    val currentTarget = state.pendingTargeting
+    if (currentTarget is PendingTargeting.JuggernautSkillTarget && currentTarget.skill == skill) {
+      cancelTargeting()
+      return
+    }
+    val bossCell = JuggernautEngine.findBossCell(snap.board) ?: return
+    val validCells = mutableSetOf<BoardCell>()
+    when (skill) {
+      JuggernautSkill.UNSTABLE_ORB -> {
+        for (r in 0 until JuggernautEngine.BOARD_SIZE) {
+          for (c in 0 until JuggernautEngine.BOARD_SIZE) {
+            validCells.add(BoardCell(r, c))
+          }
+        }
+      }
+      JuggernautSkill.HELL_PATH -> {
+        for (dr in -1..1) {
+          for (dc in -1..1) {
+            if (dr == 0 && dc == 0) continue
+            val probe = BoardCell(bossCell.row + dr * 5, bossCell.col + dc * 5)
+            validCells.addAll(JuggernautEngine.hellPathCells(snap, bossCell, probe))
+          }
+        }
+        if (validCells.isEmpty()) return
+      }
+      JuggernautSkill.ILLUSIONARY_BEAM -> {
+        for (r in 0 until JuggernautEngine.BOARD_SIZE) {
+          for (c in 0 until JuggernautEngine.BOARD_SIZE) {
+            val cell = BoardCell(r, c)
+            if (cell != bossCell) validCells.add(cell)
+          }
+        }
       }
     }
-  }
-
-  fun dismissMedievalRecruitMenu() {
-    _uiState.update { it.copy(medievalRecruitMenuColor = null) }
-  }
-
-  fun startMedievalRecruit(option: MedievalRecruitOption) {
-    val state = _uiState.value
-    val snap = state.multiSnapshot
-    if (snap.gameMode != GameMode.MEDIEVAL || snap.isTerminal || state.isPaused) return
-    val resources = snap.medievalResourcesTenths[snap.turn] ?: 0
-    if (resources < option.costTenths) return
-    val validCells = MultiplayerChessEngine.medievalRecruitCandidateCells(snap, snap.turn)
-    if (validCells.isEmpty()) return
-
     _uiState.update {
       it.copy(
-        medievalRecruitMenuColor = null,
         selectedCell = null,
         legalMovesForSelection = emptyList(),
         isCarriageUnloadRange = false,
         carriageUnloadIndex = 0,
-        pendingTargeting = PendingTargeting.MedievalRecruitCell(option = option, validCells = validCells),
+        abilityMenuCell = null,
+        pendingTargeting = PendingTargeting.JuggernautSkillTarget(skill = skill, validCells = validCells),
       )
     }
   }
 
-  fun endMedievalTurn() {
-    val state = _uiState.value
-    val snap = state.multiSnapshot
-    if (snap.gameMode != GameMode.MEDIEVAL || snap.isTerminal) return
-    undoStack.add(
-      UndoEntry(
-        snapshot = snap,
-        timeRemainingMillis = state.timeRemainingMillis,
-        hasAnyMovePlayed = state.hasAnyMovePlayed,
-        matchStats = state.matchStats,
-      )
-    )
-    val nextSnap = MultiplayerChessEngine.finishMedievalTurn(snap)
-    _uiState.update {
-      it.copy(
-        multiSnapshot = nextSnap,
-        selectedCell = null,
-        legalMovesForSelection = emptyList(),
-        isCarriageUnloadRange = false,
-        carriageUnloadIndex = 0,
-        medievalRecruitMenuColor = null,
-        pendingTargeting = null,
-        canUndo = undoStack.isNotEmpty(),
-        movePulseId = it.movePulseId + 1L,
-      )
-    }
-    ensureClockRunning()
-  }
+  fun toggleMedievalRecruitMenu(color: PieceColor) = Unit
+
+  fun dismissMedievalRecruitMenu() = Unit
+
+  fun endMedievalTurn() = Unit
 
   fun undoMove() {
     val prev = undoStack.removeLastOrNull() ?: return
@@ -1644,7 +1613,8 @@ class ChessViewModel : ViewModel() {
     clockJob?.cancel()
     outpostJob?.cancel()
     undoStack.clear()
-    val effectiveArcane = arcaneMode && gameMode != GameMode.MEDIEVAL && gameMode != GameMode.CHECKERS
+    val effectiveArcane =
+      arcaneMode && gameMode != GameMode.JUGGERNAUT && gameMode != GameMode.CHECKERS
     val fresh = MultiplayerChessEngine.initialSnapshot(gameMode, arcaneMode = effectiveArcane)
     val initialTimes =
       if (timeControl == TimeControlOption.CASUAL) emptyMap()
@@ -2228,32 +2198,6 @@ class ChessViewModel : ViewModel() {
 
   private fun ensureOutpostTickerRunning() {
     outpostJob?.cancel()
-    val state = _uiState.value
-    if (
-      state.multiSnapshot.gameMode != GameMode.MEDIEVAL ||
-        state.isPaused ||
-        state.multiSnapshot.isTerminal
-    ) {
-      return
-    }
-    outpostJob =
-      viewModelScope.launch {
-        var lastTick = System.currentTimeMillis()
-        while (true) {
-          delay(1000L)
-          val now = System.currentTimeMillis()
-          val elapsed = (now - lastTick).coerceAtLeast(0L)
-          lastTick = now
-          val cur = _uiState.value
-          if (cur.isPaused || cur.multiSnapshot.gameMode != GameMode.MEDIEVAL || cur.multiSnapshot.isTerminal) {
-            break
-          }
-          val ticked = MultiplayerChessEngine.tickMedievalResourcePosts(cur.multiSnapshot, elapsed)
-          if (ticked != cur.multiSnapshot) {
-            _uiState.update { it.copy(multiSnapshot = ticked) }
-          }
-        }
-      }
   }
 
   override fun onCleared() {

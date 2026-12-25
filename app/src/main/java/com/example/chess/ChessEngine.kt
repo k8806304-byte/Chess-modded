@@ -515,8 +515,9 @@ object ChessEngine {
       PieceType.MEDIC,
       PieceType.ARCHER,
       PieceType.CHECKER_MAN,
-      PieceType.CHECKER_KING -> {
-        // Non-standard 2P chess types are handled in MedievalCheckersEngine
+      PieceType.CHECKER_KING,
+      PieceType.JUGGERNAUT -> {
+        // Non-standard 2P chess types are handled in dedicated mode engines
       }
 
       PieceType.QUEEN -> {
@@ -847,6 +848,7 @@ object ChessEngine {
           PieceType.ARCHER,
           PieceType.CHECKER_MAN,
           PieceType.CHECKER_KING,
+          PieceType.JUGGERNAUT,
           PieceType.CUSTOM -> return false
           PieceType.BISHOP,
           PieceType.ENHANCED_BISHOP,
@@ -910,6 +912,7 @@ object ChessEngine {
               PieceType.ARCHER -> 'y'
               PieceType.CHECKER_MAN -> 'o'
               PieceType.CHECKER_KING -> 'd'
+              PieceType.JUGGERNAUT -> 'j'
               PieceType.CUSTOM -> 'c'
             }
           sb.append(if (p.color == PieceColor.WHITE) ch.uppercaseChar() else ch)

@@ -158,10 +158,18 @@ data class MultiSnapshot(
   val lastRogueAnnihilateVfx: RogueAnnihilateVfxEvent? = null,
   val lastRogueTakeoverVfx: RogueTakeoverVfxEvent? = null,
   val lastRogueHurlVfx: RogueHurlVfxEvent? = null,
+  val juggernautTurnsSurvived: Int = 0,
+  val scourgeFireTurns: Map<BoardCell, Int> = emptyMap(),
+  val juggernautSkillCooldowns: Map<JuggernautSkill, Int> = emptyMap(),
+  val lastUnstableOrbVfx: UnstableOrbVfxEvent? = null,
+  val lastHellPathVfx: HellPathVfxEvent? = null,
+  val lastIllusionaryBeamVfx: IllusionaryBeamVfxEvent? = null,
+  val lastJuggernautHitVfx: JuggernautHitVfxEvent? = null,
+  val lastIllusionTriggeredVfx: IllusionTriggeredVfxEvent? = null,
   val vfxSeq: Long = 0L,
 ) {
   val maxAbilitiesPerTurn: Int
-    get() = if (arcaneMode && gameMode != GameMode.MEDIEVAL && gameMode != GameMode.CHECKERS) 2 + bonusAbilitiesThisTurn else 0
+    get() = if (arcaneMode && gameMode != GameMode.CHECKERS && gameMode != GameMode.JUGGERNAUT) 2 + bonusAbilitiesThisTurn else 0
 
   val abilityUsedThisTurn: Boolean
     get() = abilitiesUsedThisTurn >= maxAbilitiesPerTurn
@@ -208,65 +216,10 @@ object MultiplayerChessEngine {
         )
       }
 
-      GameMode.DUEL_3P -> initial3PHexSnapshot(arcaneMode)
       GameMode.DUEL_4P -> initial4PSquareSnapshot(arcaneMode)
-      GameMode.MEDIEVAL -> MedievalCheckersEngine.initialMedievalSnapshot()
+      GameMode.JUGGERNAUT -> JuggernautEngine.initialSnapshot(arcaneMode)
       GameMode.CHECKERS -> MedievalCheckersEngine.initialCheckersSnapshot()
     }
-  }
-
-  private fun initial3PHexSnapshot(arcaneMode: Boolean): MultiSnapshot {
-    val grid = List(HEX_ROWS) { row -> MutableList<Piece?>(hexRowSize(row)) { null } }
-    val backRank = listOf(
-      PieceType.ROOK,
-      PieceType.KNIGHT,
-      PieceType.BISHOP,
-      PieceType.QUEEN,
-      PieceType.KING,
-      PieceType.BISHOP,
-      PieceType.KNIGHT,
-      PieceType.ROOK,
-    )
-
-    val blueCells = mutableListOf<Pair<BoardCell, PieceType>>()
-    // Bottom edge r = +5 (row = 11): 8 hexes (q = -6..1)
-    backRank.forEachIndexed { idx, type ->
-      axialToCell(-6 + idx, 5)?.let { blueCells.add(it to type) }
-    }
-    // Second rank r = +4 (row = 10): 9 hexes (q = -6..2)
-    for (q in -6..2) {
-      axialToCell(q, 4)?.let { blueCells.add(it to PieceType.PAWN) }
-    }
-
-    for ((blueCell, type) in blueCells) {
-      grid[blueCell.row][blueCell.col] = Piece(PieceColor.BLUE, type)
-      val greenCell = rotateHexClockwise(blueCell)
-      grid[greenCell.row][greenCell.col] = Piece(PieceColor.GREEN, type)
-      val redCell = rotateHexClockwise(greenCell)
-      grid[redCell.row][redCell.col] = Piece(PieceColor.RED, type)
-    }
-
-    val players = listOf(PieceColor.BLUE, PieceColor.GREEN, PieceColor.RED)
-    val board = grid.map { it.toList() }
-    return MultiSnapshot(
-      gameMode = GameMode.DUEL_3P,
-      arcaneMode = arcaneMode,
-      gridSizeRows = HEX_ROWS,
-      board = board,
-      initialBoard = board,
-      cellMeta = emptyMap(),
-      turn = PieceColor.BLUE,
-      turnCount = 0,
-      activePlayers = players,
-      eliminatedPlayers = emptySet(),
-      inCheckColors = emptySet(),
-      lastMoveFrom = null,
-      lastMoveTo = null,
-      winner = null,
-      isDraw = false,
-      snapshot2P = null,
-      killsByColor = players.associateWith { 0 },
-    )
   }
 
   private fun initial4PSquareSnapshot(arcaneMode: Boolean): MultiSnapshot {
@@ -328,8 +281,8 @@ object MultiplayerChessEngine {
   ): List<MultiMove> {
     if (state.isTerminal) return emptyList()
     if ((state.cellMeta[cell]?.frozenTurns ?: 0) > 0) return emptyList()
-    if (state.gameMode == GameMode.MEDIEVAL) {
-      return MedievalCheckersEngine.legalMovesMedieval(state, cell, universalMovements)
+    if (state.gameMode == GameMode.JUGGERNAUT) {
+      return JuggernautEngine.legalMovesForCell(state, cell, universalMovements)
     }
     if (state.gameMode == GameMode.CHECKERS) {
       return MedievalCheckersEngine.legalMovesCheckers(state, cell)
@@ -364,9 +317,7 @@ object MultiplayerChessEngine {
     val piece = pieceAtCell ?: return emptyList()
     if (piece.color != state.turn || piece.type == PieceType.BARRICADE) return emptyList()
 
-    val pseudo =
-      if (state.gameMode == GameMode.DUEL_3P) pseudoMoves3P(state.board, cell, piece, state.halfBarrierCols, universalMovements)
-      else pseudoMoves4P(state.board, cell, piece, state.halfBarrierCols, universalMovements)
+    val pseudo = pseudoMoves4P(state.board, cell, piece, state.halfBarrierCols, universalMovements)
 
     if (isRogueArmoredKing) return pseudo
 
@@ -390,8 +341,8 @@ object MultiplayerChessEngine {
     universalMovements: Map<PieceType, CustomMovementProfile> = emptyMap(),
   ): MultiSnapshot {
     if (state.isTerminal) return state
-    if (state.gameMode == GameMode.MEDIEVAL) {
-      return MedievalCheckersEngine.applyMedievalMove(state, move)
+    if (state.gameMode == GameMode.JUGGERNAUT) {
+      return JuggernautEngine.applyMove(state, move)
     }
     if (state.gameMode == GameMode.CHECKERS) {
       return MedievalCheckersEngine.applyCheckersMove(state, move)
@@ -972,25 +923,12 @@ object MultiplayerChessEngine {
             else -> BoardCell(rookCell.row - 1, rookCell.col)
           }
         }
-        GameMode.DUEL_3P -> {
-          // 1 cell toward center of hex board from the player's side
-          val center = hexCellCenter(BoardCell(6, 5))
-          val curC = hexCellCenter(rookCell)
-          val adj = adjacentCells(GameMode.DUEL_3P, state.board, rookCell)
-          adj.minByOrNull { c ->
-            val (tx, ty) = hexCellCenter(c)
-            val dCenter = hypot(tx - center.first, ty - center.second)
-            val curDist = hypot(curC.first - center.first, curC.second - center.second)
-            if (dCenter < curDist) dCenter else Float.MAX_VALUE
-          } ?: return null
-        }
-        GameMode.MEDIEVAL,
+        GameMode.JUGGERNAUT,
         GameMode.CHECKERS -> return null
       }
 
     val isValid =
-      if (state.gameMode == GameMode.DUEL_3P) isValidHexCell(candidate.row, candidate.col)
-      else candidate.row in 0 until state.gridSizeRows && candidate.col in 0 until state.gridCols
+      candidate.row in 0 until state.gridSizeRows && candidate.col in 0 until state.gridCols
 
     if (!isValid) return null
     return if (state.board[candidate.row][candidate.col] == null) candidate else null
@@ -1043,9 +981,7 @@ object MultiplayerChessEngine {
       BoardCell(horseCell.row, horseCell.col + 1),
     )
     return candidates.filter { c ->
-      val valid =
-        if (state.gameMode == GameMode.DUEL_3P) isValidHexCell(c.row, c.col)
-        else c.row in 0 until state.gridSizeRows && c.col in 0 until state.gridCols
+      val valid = c.row in 0 until state.gridSizeRows && c.col in 0 until state.gridCols
       valid && state.board[c.row][c.col] == null
     }
   }
@@ -1071,22 +1007,15 @@ object MultiplayerChessEngine {
   fun bishopSwitchTargets(state: MultiSnapshot, bishopCell: BoardCell): List<BoardCell> {
     val color = state.turn
     val candidates =
-      if (state.gameMode == GameMode.DUEL_3P) {
-        val (q, r) = cellToAxial(bishopCell)
-        HEX_ORTHO_DIRS.mapNotNull { (dq, dr) -> axialToCell(q + dq, r + dr) }
-      } else {
-        listOf(
-          BoardCell(bishopCell.row - 1, bishopCell.col),
-          BoardCell(bishopCell.row + 1, bishopCell.col),
-          BoardCell(bishopCell.row, bishopCell.col - 1),
-          BoardCell(bishopCell.row, bishopCell.col + 1),
-        )
-      }
+      listOf(
+        BoardCell(bishopCell.row - 1, bishopCell.col),
+        BoardCell(bishopCell.row + 1, bishopCell.col),
+        BoardCell(bishopCell.row, bishopCell.col - 1),
+        BoardCell(bishopCell.row, bishopCell.col + 1),
+      )
 
     return candidates.filter { c ->
-      val valid =
-        if (state.gameMode == GameMode.DUEL_3P) isValidHexCell(c.row, c.col)
-        else c.row in 0 until state.gridSizeRows && c.col in 0 until state.gridCols
+      val valid = c.row in 0 until state.gridSizeRows && c.col in 0 until state.gridCols
       if (!valid) return@filter false
       val occ = state.board[c.row][c.col]
       if (occ != null && (occ.color != color || occ.type == PieceType.BARRICADE)) return@filter false
@@ -1330,13 +1259,9 @@ object MultiplayerChessEngine {
     from: BoardCell,
   ): List<BoardCell> {
     return when (gameMode) {
-      GameMode.DUEL_3P -> {
-        val (q, r) = cellToAxial(from)
-        HEX_KNIGHT_DIRS.mapNotNull { (dq, dr) -> axialToCell(q + dq, r + dr) }
-      }
       GameMode.DUEL_2P,
       GameMode.CUSTOM,
-      GameMode.MEDIEVAL,
+      GameMode.JUGGERNAUT,
       GameMode.CHECKERS,
       GameMode.DUEL_4P -> {
         val offsets =
@@ -1437,17 +1362,7 @@ object MultiplayerChessEngine {
           PieceColor.SKY_BLUE -> cell.col in 9..11
           else -> false
         }
-      GameMode.DUEL_3P -> {
-        val (q, r) = cellToAxial(cell)
-        val s = -q - r
-        when (state.turn) {
-          PieceColor.BLUE -> r in 3..5
-          PieceColor.GREEN -> s in 3..5
-          PieceColor.RED -> q in 3..5
-          else -> false
-        }
-      }
-      GameMode.MEDIEVAL,
+      GameMode.JUGGERNAUT,
       GameMode.CHECKERS -> false
     }
   }
@@ -1459,16 +1374,7 @@ object MultiplayerChessEngine {
   ): Boolean {
     if (!isInSummonHomeZone(state, target)) return false
     val qCell = queenCell ?: return false
-    return if (state.gameMode == GameMode.DUEL_3P) {
-      val (qq, qr) = cellToAxial(qCell)
-      val (tq, tr) = cellToAxial(target)
-      val dq = tq - qq
-      val dr = tr - qr
-      val ds = -dq - dr
-      maxOf(kotlin.math.abs(dq), kotlin.math.abs(dr), kotlin.math.abs(ds)) <= 3
-    } else {
-      maxOf(kotlin.math.abs(target.row - qCell.row), kotlin.math.abs(target.col - qCell.col)) <= 3
-    }
+    return maxOf(kotlin.math.abs(target.row - qCell.row), kotlin.math.abs(target.col - qCell.col)) <= 3
   }
 
   fun summonEmptyTargets(
@@ -1826,22 +1732,7 @@ object MultiplayerChessEngine {
           c += dc
         }
       }
-      GameMode.DUEL_3P -> {
-        val (sq, sr) = cellToAxial(bishopCell)
-        val (dq, dr) = rotateDirForColor(1, -2, state.turn)
-        var prev = bishopCell
-        var curQ = sq + dq
-        var curR = sr + dr
-        while (true) {
-          val cell = axialToCell(curQ, curR) ?: break
-          if (crossesHalfSeam(state.gameMode, prev, cell, state.halfBarrierCols)) break
-          ray.add(cell)
-          prev = cell
-          curQ += dq
-          curR += dr
-        }
-      }
-      GameMode.MEDIEVAL,
+      GameMode.JUGGERNAUT,
       GameMode.CHECKERS -> Unit
     }
     return ray
@@ -2725,7 +2616,7 @@ object MultiplayerChessEngine {
     kingCell: BoardCell,
   ): MultiSnapshot? {
     if (!state.arcaneMode || state.isTerminal) return null
-    if (state.gameMode == GameMode.MEDIEVAL || state.gameMode == GameMode.CHECKERS) return null
+    if (state.gameMode == GameMode.JUGGERNAUT || state.gameMode == GameMode.CHECKERS) return null
     val king = state.board.getOrNull(kingCell.row)?.getOrNull(kingCell.col) ?: return null
     if (king.color != state.turn || king.type != PieceType.KING) return null
     if (king.color in state.rogueColors) return null
@@ -3053,7 +2944,7 @@ object MultiplayerChessEngine {
       )
     }
 
-    if (state.gameMode == GameMode.MEDIEVAL || state.gameMode == GameMode.CHECKERS) {
+    if (state.gameMode == GameMode.JUGGERNAUT || state.gameMode == GameMode.CHECKERS) {
       return state.copy(
         board = updatedBoard,
         cellMeta = updatedMeta,
@@ -3239,11 +3130,6 @@ object MultiplayerChessEngine {
     val bottomRow = topRow + 1
     val crosses = (from.row <= topRow && to.row >= bottomRow) || (from.row >= bottomRow && to.row <= topRow)
     if (!crosses) return false
-    if (gameMode == GameMode.DUEL_3P) {
-      return (from.row in topRow..bottomRow && from.col in blockedCols) ||
-        (to.row in topRow..bottomRow && to.col in blockedCols) ||
-        (from.col in blockedCols || to.col in blockedCols)
-    }
     if (from.col == to.col) return from.col in blockedCols
     val dc = if (to.col > from.col) 1 else if (to.col < from.col) -1 else 0
     if (dc == 0) return from.col in blockedCols
@@ -3258,163 +3144,7 @@ object MultiplayerChessEngine {
     }
   }
 
-  private fun pseudoMoves3P(
-    board: List<List<Piece?>>,
-    cell: BoardCell,
-    piece: Piece,
-    blockedHalfCols: Set<Int> = emptySet(),
-    universalMovements: Map<PieceType, CustomMovementProfile> = emptyMap(),
-  ): List<MultiMove> {
-    val moves = mutableListOf<MultiMove>()
-    val (q, r) = cellToAxial(cell)
-    val s = -q - r
 
-    when (piece.type) {
-      PieceType.PAWN -> {
-        val isStart =
-          when (piece.color) {
-            PieceColor.BLUE -> r == 4
-            PieceColor.GREEN -> s == 4
-            PieceColor.RED -> q == 4
-            else -> false
-          }
-        fun isPromoAxial(tq: Int, tr: Int): Boolean {
-          val ts = -tq - tr
-          return when (piece.color) {
-            PieceColor.BLUE -> tr == -6 || tq == 5 || ts == 5
-            PieceColor.GREEN -> ts == -6 || tr == 5 || tq == 5
-            PieceColor.RED -> tq == -6 || tr == 5 || ts == 5
-            else -> false
-          }
-        }
-
-        // 2 forward-orthogonal step directions
-        val baseSteps = listOf(0 to -1, 1 to -1)
-        for ((bdq, bdr) in baseSteps) {
-          val (dq, dr) = rotateDirForColor(bdq, bdr, piece.color)
-          val one = axialToCell(q + dq, r + dr) ?: continue
-          if (board[one.row][one.col] == null && !crossesHalfSeam(GameMode.DUEL_3P, cell, one, blockedHalfCols)) {
-            val promo = if (isPromoAxial(q + dq, r + dr)) PieceType.QUEEN else null
-            moves.add(MultiMove(cell, one, piece, promotion = promo))
-            if (isStart) {
-              val two = axialToCell(q + 2 * dq, r + 2 * dr)
-              if (two != null && board[two.row][two.col] == null &&
-                !crossesHalfSeam(GameMode.DUEL_3P, one, two, blockedHalfCols)
-              ) {
-                moves.add(MultiMove(cell, two, piece))
-              }
-            }
-          }
-        }
-
-        // 3 forward-diagonal capture directions
-        val baseCaps = listOf(-1 to -1, 1 to -2, 2 to -1)
-        for ((bdq, bdr) in baseCaps) {
-          val (dq, dr) = rotateDirForColor(bdq, bdr, piece.color)
-          val cap = axialToCell(q + dq, r + dr) ?: continue
-          if (crossesHalfSeam(GameMode.DUEL_3P, cell, cap, blockedHalfCols)) continue
-          val occupant = board[cap.row][cap.col]
-          if (occupant != null && occupant.color != piece.color) {
-            val promo = if (isPromoAxial(q + dq, r + dr)) PieceType.QUEEN else null
-            moves.add(MultiMove(cell, cap, piece, capturedPiece = occupant, promotion = promo))
-          }
-        }
-      }
-
-      PieceType.ROOK,
-      PieceType.ENHANCED_ROOK -> addHexSlidingRays(board, cell, piece, HEX_ORTHO_DIRS, moves, blockedHalfCols)
-
-      PieceType.BISHOP,
-      PieceType.ENHANCED_BISHOP -> addHexSlidingRays(board, cell, piece, HEX_DIAG_DIRS, moves, blockedHalfCols)
-
-      PieceType.QUEEN -> {
-        addHexSlidingRays(board, cell, piece, HEX_ORTHO_DIRS, moves, blockedHalfCols)
-        addHexSlidingRays(board, cell, piece, HEX_DIAG_DIRS, moves, blockedHalfCols)
-      }
-
-      PieceType.KNIGHT,
-      PieceType.HORSE -> {
-        for ((dq, dr) in HEX_KNIGHT_DIRS) {
-          val target = axialToCell(q + dq, r + dr) ?: continue
-          val occupant = board[target.row][target.col]
-          if (occupant == null || occupant.color != piece.color) {
-            moves.add(MultiMove(cell, target, piece, capturedPiece = occupant))
-          }
-        }
-      }
-
-      PieceType.KING -> {
-        for ((dq, dr) in HEX_ORTHO_DIRS) {
-          val target = axialToCell(q + dq, r + dr) ?: continue
-          if (crossesHalfSeam(GameMode.DUEL_3P, cell, target, blockedHalfCols)) continue
-          val occupant = board[target.row][target.col]
-          if (occupant == null || occupant.color != piece.color) {
-            moves.add(MultiMove(cell, target, piece, capturedPiece = occupant))
-          }
-        }
-      }
-
-      PieceType.BARRICADE,
-      PieceType.CARRIAGE,
-      PieceType.WALL,
-      PieceType.GATE,
-      PieceType.MEDIC,
-      PieceType.ARCHER,
-      PieceType.CHECKER_MAN,
-      PieceType.CHECKER_KING,
-      PieceType.CUSTOM -> {}
-    }
-
-    val uProfile = universalMovements[piece.type]
-    if (uProfile != null) {
-      val seen = moves.map { it.to }.toMutableSet()
-      val uMoves = mutableListOf<MultiMove>()
-      if (uProfile.slideOrthogonal) addHexSlidingRays(board, cell, piece, HEX_ORTHO_DIRS, uMoves, blockedHalfCols)
-      if (uProfile.slideDiagonal) addHexSlidingRays(board, cell, piece, HEX_DIAG_DIRS, uMoves, blockedHalfCols)
-      if (uProfile.knightLeaps) {
-        for ((dq, dr) in HEX_KNIGHT_DIRS) {
-          val target = axialToCell(q + dq, r + dr) ?: continue
-          val occ = board[target.row][target.col]
-          if (occ == null || occ.color != piece.color) uMoves.add(MultiMove(cell, target, piece, capturedPiece = occ))
-        }
-      }
-      uMoves.forEach { if (seen.add(it.to)) moves.add(it) }
-    }
-
-    return moves
-  }
-
-  private fun addHexSlidingRays(
-    board: List<List<Piece?>>,
-    start: BoardCell,
-    piece: Piece,
-    dirs: List<Pair<Int, Int>>,
-    out: MutableList<MultiMove>,
-    blockedHalfCols: Set<Int> = emptySet(),
-  ) {
-    val (sq, sr) = cellToAxial(start)
-    for ((dq, dr) in dirs) {
-      var prevCell = start
-      var curQ = sq + dq
-      var curR = sr + dr
-      while (true) {
-        val nextCell = axialToCell(curQ, curR) ?: break
-        if (crossesHalfSeam(GameMode.DUEL_3P, prevCell, nextCell, blockedHalfCols)) break
-        val occupant = board[nextCell.row][nextCell.col]
-        if (occupant == null) {
-          out.add(MultiMove(start, nextCell, piece))
-        } else {
-          if (occupant.color != piece.color) {
-            out.add(MultiMove(start, nextCell, piece, capturedPiece = occupant))
-          }
-          break
-        }
-        prevCell = nextCell
-        curQ += dq
-        curR += dr
-      }
-    }
-  }
 
   // =========================================================================
   // 4-Player 12x12 Square Board Moves
@@ -3533,6 +3263,7 @@ object MultiplayerChessEngine {
       PieceType.ARCHER,
       PieceType.CHECKER_MAN,
       PieceType.CHECKER_KING,
+      PieceType.JUGGERNAUT,
       PieceType.CUSTOM -> {}
     }
 
@@ -3717,8 +3448,8 @@ object MultiplayerChessEngine {
     when (gameMode) {
       GameMode.DUEL_2P,
       GameMode.CUSTOM,
+      GameMode.JUGGERNAUT,
       GameMode.CHECKERS,
-      GameMode.MEDIEVAL,
       GameMode.DUEL_4P -> {
         val maxRow = board.lastIndex
         val maxCol = board.firstOrNull()?.lastIndex ?: 0
@@ -3733,34 +3464,10 @@ object MultiplayerChessEngine {
           }
         }
       }
-      GameMode.DUEL_3P -> {
-        val (q, r) = cellToAxial(center)
-        HEX_ORTHO_DIRS.mapNotNull { (dq, dr) -> axialToCell(q + dq, r + dr) }.forEach { res.add(it) }
-      }
     }
     return res
   }
 
-  fun medievalUnloadMovesForCarriage(
-    state: MultiSnapshot,
-    cell: BoardCell,
-    cargoIndex: Int? = null,
-  ): List<MultiMove> = MedievalCheckersEngine.unloadMovesForCarriage(state, cell, cargoIndex)
-
-  fun finishMedievalTurn(state: MultiSnapshot): MultiSnapshot =
-    MedievalCheckersEngine.finishMedievalTurn(state)
-
-  fun tickMedievalResourcePosts(state: MultiSnapshot, elapsedMs: Long): MultiSnapshot =
-    MedievalCheckersEngine.tickResourceOutposts(state, elapsedMs)
-
-  fun medievalRecruitCandidateCells(state: MultiSnapshot, color: PieceColor): Set<BoardCell> =
-    MedievalCheckersEngine.recruitCandidateCells(state, color)
-
-  fun executeMedievalRecruit(
-    state: MultiSnapshot,
-    option: MedievalRecruitOption,
-    targetCell: BoardCell,
-  ): MultiSnapshot? = MedievalCheckersEngine.executeMedievalRecruit(state, option, targetCell)
 
   private fun emptyCellsNear(
     gameMode: GameMode,
@@ -3785,9 +3492,7 @@ object MultiplayerChessEngine {
         if (attacker.color == kingColor || attacker.color !in activePlayers || attacker.color in eliminated) {
           continue
         }
-        val moves =
-          if (gameMode == GameMode.DUEL_3P) pseudoMoves3P(board, BoardCell(r, c), attacker, blockedHalfCols)
-          else pseudoMoves4P(board, BoardCell(r, c), attacker, blockedHalfCols)
+        val moves = pseudoMoves4P(board, BoardCell(r, c), attacker, blockedHalfCols)
         if (moves.any { it.to == kingCell }) return true
       }
     }
@@ -3806,9 +3511,7 @@ object MultiplayerChessEngine {
       for (c in board[r].indices) {
         val piece = board[r][c] ?: continue
         if (piece.color != color) continue
-        val pseudo =
-          if (gameMode == GameMode.DUEL_3P) pseudoMoves3P(board, BoardCell(r, c), piece, blockedHalfCols)
-          else pseudoMoves4P(board, BoardCell(r, c), piece, blockedHalfCols)
+        val pseudo = pseudoMoves4P(board, BoardCell(r, c), piece, blockedHalfCols)
         for (m in pseudo) {
           val nextBoard = applyBoardMoveSimple(board, m)
           if (!isKingInCheckMulti(gameMode, nextBoard, color, activePlayers, eliminated, blockedHalfCols)) {

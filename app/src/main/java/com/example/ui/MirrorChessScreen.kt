@@ -92,6 +92,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.chess.BoardCell
 import com.example.chess.GameMode
+import com.example.chess.JuggernautEngine
+import com.example.chess.JuggernautSkill
 import com.example.chess.MultiplayerChessEngine
 import com.example.chess.Piece
 import com.example.chess.PieceColor
@@ -102,7 +104,6 @@ import com.example.ui.components.ChessBoard
 import com.example.ui.components.BrilliantTutorialDialog
 import com.example.ui.components.GameResultBanner
 import com.example.ui.components.MatchOverviewDialog
-import com.example.ui.components.HexagonalChessBoard
 import com.example.ui.components.MultiplayerTurnStrip
 import com.example.ui.components.NewGameBottomSheet
 import com.example.ui.components.PlayerHudBar
@@ -116,6 +117,7 @@ import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CheckCrimson
 import com.example.viewmodel.ChessUiState
 import com.example.viewmodel.ChessViewModel
+import com.example.viewmodel.PendingTargeting
 import com.example.viewmodel.SettingsMenuAnimation
 import com.example.viewmodel.TimeControlOption
 import kotlin.math.roundToInt
@@ -233,7 +235,7 @@ fun MirrorChessScreen(
         when (uiState.multiSnapshot.gameMode) {
           GameMode.DUEL_2P,
           GameMode.CUSTOM,
-          GameMode.MEDIEVAL,
+          GameMode.JUGGERNAUT,
           GameMode.CHECKERS -> {
             TwoPlayerBoardArea(
               uiState = uiState,
@@ -260,14 +262,6 @@ fun MirrorChessScreen(
                 draggingCustomModel = null
                 dragPointerInRoot = null
               },
-              modifier = Modifier.weight(1f),
-            )
-          }
-
-          GameMode.DUEL_3P -> {
-            ThreePlayerHexArea(
-              uiState = uiState,
-              viewModel = viewModel,
               modifier = Modifier.weight(1f),
             )
           }
@@ -715,8 +709,13 @@ private fun TwoPlayerBoardArea(
         onEndDrag = onEndCustomDrag,
         onCancelDrag = onCancelCustomDrag,
       )
+    } else if (snap.gameMode == GameMode.JUGGERNAUT) {
+      JuggernautBossHudBar(
+        uiState = uiState,
+        onSelectSkill = { viewModel.startJuggernautSkill(it) },
+        onCancelTarget = { viewModel.cancelTargeting() },
+      )
     } else {
-      val isMedieval = snap.gameMode == GameMode.MEDIEVAL
       PlayerHudBar(
         color = PieceColor.BLACK,
         isActiveTurn = !snap.isTerminal && isBlackTurn,
@@ -724,15 +723,9 @@ private fun TwoPlayerBoardArea(
         capturedPieceTypes = material.blackCaptured,
         materialLead = (-material.netAdvantageWhite).coerceAtLeast(0),
         timeMillis = if (showClock) uiState.timeRemainingMillis[PieceColor.BLACK] else null,
-        rotated180 = uiState.isFaceToFaceRotated && !isMedieval,
-        showRotateToggle = !isMedieval,
+        rotated180 = uiState.isFaceToFaceRotated,
+        showRotateToggle = true,
         onToggleRotate180 = { viewModel.toggleFaceToFaceRotation() },
-        isMedievalMode = isMedieval,
-        medievalResourceTenths = snap.medievalResourcesTenths[PieceColor.BLACK] ?: 0,
-        isRecruitMenuOpen = uiState.medievalRecruitMenuColor == PieceColor.BLACK,
-        onToggleRecruitMenu = { viewModel.toggleMedievalRecruitMenu(PieceColor.BLACK) },
-        onDismissRecruitMenu = { viewModel.dismissMedievalRecruitMenu() },
-        onSelectRecruitOption = { viewModel.startMedievalRecruit(it) },
       )
     }
 
@@ -811,7 +804,6 @@ private fun TwoPlayerBoardArea(
         )
       }
     } else {
-      val isMedieval = snap.gameMode == GameMode.MEDIEVAL
       PlayerHudBar(
         color = PieceColor.WHITE,
         isActiveTurn = !snap.isTerminal && !isBlackTurn,
@@ -822,12 +814,6 @@ private fun TwoPlayerBoardArea(
         rotated180 = false,
         showRotateToggle = false,
         onToggleRotate180 = {},
-        isMedievalMode = isMedieval,
-        medievalResourceTenths = snap.medievalResourcesTenths[PieceColor.WHITE] ?: 0,
-        isRecruitMenuOpen = uiState.medievalRecruitMenuColor == PieceColor.WHITE,
-        onToggleRecruitMenu = { viewModel.toggleMedievalRecruitMenu(PieceColor.WHITE) },
-        onDismissRecruitMenu = { viewModel.dismissMedievalRecruitMenu() },
-        onSelectRecruitOption = { viewModel.startMedievalRecruit(it) },
       )
     }
   }
@@ -1031,70 +1017,163 @@ private fun CustomPiecesDragTray(
 }
 
 @Composable
-private fun ThreePlayerHexArea(
+private fun JuggernautBossHudBar(
   uiState: ChessUiState,
-  viewModel: ChessViewModel,
-  modifier: Modifier = Modifier,
+  onSelectSkill: (JuggernautSkill) -> Unit,
+  onCancelTarget: () -> Unit,
 ) {
   val snap = uiState.multiSnapshot
+  val bossCell = JuggernautEngine.findBossCell(snap.board)
+  val bossHp = bossCell?.let { snap.cellMeta[it]?.hp } ?: 0
+  val isBossTurn = !snap.isTerminal && snap.turn == PieceColor.BLACK
+  val activeSkill = (uiState.pendingTargeting as? PendingTargeting.JuggernautSkillTarget)?.skill
 
-  Column(
-    modifier = modifier.fillMaxSize(),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = Color(0xFF171324),
+    tonalElevation = 4.dp,
+    modifier =
+      Modifier.fillMaxWidth()
+        .border(
+          width = 1.2.dp,
+          color = if (isBossTurn) Color(0xFFA855F7) else Color(0xFF334155),
+          shape = RoundedCornerShape(14.dp),
+        )
+        .testTag("juggernaut_hud_bar"),
   ) {
-    MultiplayerTurnStrip(
-      players = snap.activePlayers,
-      currentTurn = snap.turn,
-      eliminatedPlayers = snap.eliminatedPlayers,
-      inCheckColors = snap.inCheckColors,
-      timeRemainingMillis = uiState.timeRemainingMillis,
-    )
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = "JUGGERNAUT",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Black,
+            color = Color(0xFFE9D5FF),
+            letterSpacing = 0.8.sp,
+          )
+          Text(
+            text = "HP $bossHp/${JuggernautEngine.BOSS_MAX_HP}",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFFCA5A5),
+          )
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = "Turn ${snap.juggernautTurnsSurvived}/${JuggernautEngine.SURVIVAL_TARGET_TURNS}",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isBossTurn) Color(0xFF67E8F9) else Color(0xFF94A3B8),
+          )
+          if (activeSkill != null) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = Color(0xFF7F1D1D),
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(onClick = onCancelTarget)
+                  .testTag("juggernaut_cancel_skill"),
+            ) {
+              Text(
+                text = "Cancel",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
+          }
+        }
+      }
 
-    val customModelsById = remember(uiState.customModels) { uiState.customModels.associateBy { it.id } }
-    HexagonalChessBoard(
-      snapshot = snap,
-      selectedCell = uiState.selectedCell,
-      legalMovesForSelection = uiState.legalMovesForSelection,
-      boardTheme = uiState.boardTheme,
-      viewMode = uiState.viewMode,
-      abilityMenuCell = uiState.abilityMenuCell,
-      abilityMenuPage = uiState.abilityMenuPage,
-      pendingTargeting = uiState.pendingTargeting,
-      onCellTap = { viewModel.onCellTap(it) },
-      onPieceLongHold = { viewModel.onPieceLongHold(it) },
-      onDragMoveCommit = { from, to -> viewModel.onDragMoveCommit(from, to) },
-      onOpenSacrificeMenu = { viewModel.openSacrificeSubMenu() },
-      onOpenSummonMenu = { viewModel.openSummonSubMenu() },
-      onBackToMainMenu = { viewModel.backToMainAbilityMenu() },
-      onSelectSacrificeOption = { viewModel.selectSacrificeOption(it) },
-      onSelectSummonOption = { viewModel.selectSummonOption(it) },
-      onCastRecruit = { viewModel.castQueenRecruit() },
-      onStartUpgrade = { viewModel.startQueenUpgrade() },
-      onCastBarricade = { viewModel.castRookBarricade() },
-      onStartEnforge = { viewModel.startEnforge() },
-      onCastDropoff = { viewModel.castHorseDropoff() },
-      onStartBishopSwitch = { viewModel.startBishopSwitch() },
-      onStartBishopSnipe = { viewModel.startBishopSnipe() },
-      onCastBishopStraight = { viewModel.castBishopStraight() },
-      onStartRookFortitude = { viewModel.startRookFortitude() },
-      onStartRookHalf = { viewModel.startRookHalf() },
-      onStartRookTeleport = { viewModel.startRookTeleport() },
-      onCastSplitChess = { viewModel.castSplitChess() },
-      onCastBombardment = { viewModel.castBombardment() },
-      onCastKingRewrite = { viewModel.castKingRewrite() },
-      onCastClearance = { viewModel.castQueenClearance() },
-      onStartReplenish = { viewModel.startQueenReplenish() },
-      onCastTrample = { viewModel.castKnightTrample() },
-      onStartRogueAnnihilate = { viewModel.startRogueAnnihilate() },
-      onCastRogueTakeover = { viewModel.castRogueTakeover() },
-      onStartRogueHurl = { viewModel.startRogueHurl() },
-      customModelsById = customModelsById,
-      universalAbilitiesFor = { uiState.universalAbilitiesFor(it) },
-      onCastCustomAbility = { viewModel.startOrCastCustomSkill(it) },
-      onDismissAbilityMenu = { viewModel.dismissAbilityMenu() },
-      modifier = Modifier.weight(1f).fillMaxWidth(),
-    )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        JuggernautSkill.entries.forEach { skill ->
+          val cd = snap.juggernautSkillCooldowns[skill] ?: 0
+          val canCast = JuggernautEngine.canUseSkill(snap, skill)
+          val isSelected = activeSkill == skill
+          val accentColor =
+            when (skill) {
+              JuggernautSkill.UNSTABLE_ORB -> Color(0xFF22D3EE)
+              JuggernautSkill.HELL_PATH -> Color(0xFFFB923C)
+              JuggernautSkill.ILLUSIONARY_BEAM -> Color(0xFFC084FC)
+            }
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color =
+              when {
+                isSelected -> accentColor.copy(alpha = 0.28f)
+                canCast -> Color(0xFF221C35)
+                else -> Color(0xFF15121F)
+              },
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(10.dp))
+                .border(
+                  width = if (isSelected) 1.8.dp else 1.dp,
+                  color =
+                    when {
+                      isSelected -> accentColor
+                      canCast -> accentColor.copy(alpha = 0.6f)
+                      else -> Color(0xFF334155)
+                    },
+                  shape = RoundedCornerShape(10.dp),
+                )
+                .clickable(enabled = canCast) { onSelectSkill(skill) }
+                .testTag("juggernaut_skill_${skill.name.lowercase()}"),
+          ) {
+            Column(
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Text(
+                text = skill.shortLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (canCast) Color.White else Color(0xFF64748B),
+                maxLines = 1,
+              )
+              Text(
+                text =
+                  when {
+                    isSelected -> "Tap tile"
+                    cd > 0 -> "CD $cd"
+                    isBossTurn -> "Ready"
+                    else -> "CD ${skill.cooldown}"
+                  },
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color =
+                  when {
+                    isSelected -> accentColor
+                    cd > 0 -> Color(0xFFFBBF24)
+                    canCast -> accentColor.copy(alpha = 0.85f)
+                    else -> Color(0xFF475569)
+                  },
+                maxLines = 1,
+              )
+            }
+          }
+        }
+      }
+    }
   }
 }
 

@@ -126,36 +126,142 @@ class ChessEngineTest {
   }
 
   @Test
-  fun threePlayerHex_symmetricBoardAndLegalMoves() {
-    var snap = MultiplayerChessEngine.initialSnapshot(GameMode.DUEL_3P)
-    assertEquals(listOf(PieceColor.BLUE, PieceColor.GREEN, PieceColor.RED), snap.activePlayers)
-    assertEquals(PieceColor.BLUE, snap.turn)
-    assertEquals(106, snap.board.sumOf { it.size })
+  fun gameModes_removed3PAndMedieval_addedJuggernaut() {
+    val names = GameMode.entries.map { it.name }.toSet()
+    assertFalse("DUEL_3P" in names)
+    assertFalse("MEDIEVAL" in names)
+    assertTrue("JUGGERNAUT" in names)
+    assertTrue("CHECKERS" in names)
+  }
 
-    // Each player starts with 1 King, 1 Queen, 2 Rooks, 2 Bishops, 2 Knights, 9 Pawns = 17 pieces
-    for (color in snap.activePlayers) {
-      val count = snap.board.flatten().count { it?.color == color }
-      assertEquals(17, count)
-      assertNotNull(MultiplayerChessEngine.findKing(snap.board, color))
-      assertNotNull(MultiplayerChessEngine.findQueen(snap.board, color))
+  @Test
+  fun juggernautPhase1_rookMovement_5Hp_cannotAttack_whiteDeals1DamagePerHit() {
+    var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
+    assertEquals(8, snap.gridSizeRows)
+    assertEquals(8, snap.gridCols)
+    val bossStart = BoardCell(0, 4)
+    assertEquals(Piece(PieceColor.BLACK, PieceType.JUGGERNAUT), snap.board[0][4])
+    assertEquals(5, snap.cellMeta[bossStart]?.hp)
+
+    // Place a White Queen at (3, 4) attacking the boss on the open e-file
+    val grid = snap.board.map { it.toMutableList() }.toMutableList()
+    grid[3][4] = Piece(PieceColor.WHITE, PieceType.QUEEN)
+    grid[6][4] = null
+    snap = snap.copy(board = grid.map { it.toList() })
+
+    // White hits boss -> HP 5 -> 4, boss stays, White Queen stays at (3,4)
+    val hit1 = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 4)).first { it.to == bossStart }
+    snap = MultiplayerChessEngine.applyMove(snap, hit1)
+    assertEquals(PieceColor.BLACK, snap.turn)
+    assertEquals(4, snap.cellMeta[bossStart]?.hp)
+    assertEquals(PieceType.JUGGERNAUT, snap.board[0][4]?.type)
+    assertEquals(PieceType.QUEEN, snap.board[3][4]?.type)
+
+    // Boss uses Rook movement ONLY, CANNOT capture White Queen at (3,4), cannot move diagonally
+    val bossMoves = MultiplayerChessEngine.legalMovesFrom(snap, bossStart).map { it.to }.toSet()
+    assertTrue(BoardCell(1, 4) in bossMoves)
+    assertTrue(BoardCell(2, 4) in bossMoves)
+    assertTrue(BoardCell(0, 0) in bossMoves)
+    assertFalse(BoardCell(3, 4) in bossMoves) // Cannot attack
+    assertFalse(BoardCell(1, 5) in bossMoves) // No diagonal Rook move
+    assertFalse(BoardCell(1, 3) in bossMoves)
+
+    // Hit 4 more times -> HP reaches 0 -> White wins!
+    repeat(4) {
+      snap = snap.copy(turn = PieceColor.WHITE)
+      val hit = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 4)).first { it.to == bossStart }
+      snap = MultiplayerChessEngine.applyMove(snap, hit)
     }
+    assertEquals(PieceColor.WHITE, snap.winner)
+    assertEquals(PieceType.QUEEN, snap.board[0][4]?.type)
+  }
 
-    // Blue pawn at (r=4, q=-2) -> row=10, col=4 can advance 1 or 2 steps forward into center
-    val bluePawnCell = MultiplayerChessEngine.axialToCell(-2, 4)!!
-    val pawnMoves = MultiplayerChessEngine.legalMovesFrom(snap, bluePawnCell)
-    assertTrue(pawnMoves.size >= 2)
-    val forwardMove = pawnMoves.first()
-    snap = MultiplayerChessEngine.applyMove(snap, forwardMove)
-    assertEquals(PieceColor.GREEN, snap.turn)
+  @Test
+  fun juggernautPhase1_unstableOrb_stunsWithin3Cells() {
+    var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[2][3] = Piece(PieceColor.WHITE, PieceType.PAWN) // dist from (3,3) = 1
+    grid[6][6] = Piece(PieceColor.WHITE, PieceType.ROOK) // dist from (3,3) = 3 (edge of range)
+    grid[7][7] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // dist from (3,3) = 4 (outside range)
+    snap =
+      snap.copy(
+        board = grid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 5)),
+        turn = PieceColor.BLACK,
+      )
 
-    // Green has legal moves on its turn
-    val greenPawnCell =
-      snap.board.indices.firstNotNullOf { r ->
-        snap.board[r].indices.firstNotNullOfOrNull { c ->
-          if (snap.board[r][c] == Piece(PieceColor.GREEN, PieceType.PAWN)) BoardCell(r, c) else null
-        }
-      }
-    assertTrue(MultiplayerChessEngine.legalMovesFrom(snap, greenPawnCell).isNotEmpty())
+    val afterOrb = com.example.chess.JuggernautEngine.executeUnstableOrb(snap, BoardCell(3, 3))!!
+    assertTrue((afterOrb.cellMeta[BoardCell(2, 3)]?.stunTurns ?: 0) > 0)
+    assertTrue((afterOrb.cellMeta[BoardCell(6, 6)]?.stunTurns ?: 0) > 0)
+    assertEquals(0, afterOrb.cellMeta[BoardCell(7, 7)]?.stunTurns ?: 0)
+    assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(2, 3)).isEmpty())
+    assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(7, 7)).isNotEmpty())
+  }
+
+  @Test
+  fun juggernautPhase1_hellPath_chargesMax5Cells_leaves4TurnFire_andRecoilsPiece() {
+    var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[0][0] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[4][3] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    snap =
+      snap.copy(
+        board = grid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(0, 0) to com.example.chess.PieceMeta(hp = 5)),
+        turn = PieceColor.BLACK,
+      )
+
+    val afterHell = com.example.chess.JuggernautEngine.executeHellPath(snap, BoardCell(7, 7))!!
+    // Charged max 5 cells diagonally: (0,0) -> (5,5)
+    assertEquals(PieceType.JUGGERNAUT, afterHell.board[5][5]?.type)
+    assertNull(afterHell.board[0][0])
+    assertTrue((afterHell.scourgeFireTurns[BoardCell(0, 0)] ?: 0) > 0)
+    assertTrue((afterHell.scourgeFireTurns[BoardCell(3, 3)] ?: 0) > 0)
+    assertTrue((afterHell.scourgeFireTurns[BoardCell(4, 4)] ?: 0) > 0)
+
+    // White Rook walks onto Scourge fire at (3,3) from (4,3) -> recoils 1 cell back to (4,3)
+    val stepIntoFire =
+      MultiplayerChessEngine.legalMovesFrom(afterHell, BoardCell(4, 3)).first { it.to == BoardCell(3, 3) }
+    val afterRecoil = MultiplayerChessEngine.applyMove(afterHell, stepIntoFire)
+    assertEquals(PieceType.ROOK, afterRecoil.board[4][3]?.type)
+    assertNull(afterRecoil.board[3][3])
+  }
+
+  @Test
+  fun juggernautPhase1_illusionaryBeam_creates1Illusion_andMovingItSkipsTurnAndVanishes() {
+    var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[4][3] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    grid[4][4] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    grid[4][5] = Piece(PieceColor.WHITE, PieceType.KNIGHT)
+    snap =
+      snap.copy(
+        board = grid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 5)),
+        turn = PieceColor.BLACK,
+      )
+
+    val afterBeam =
+      com.example.chess.JuggernautEngine.executeIllusionaryBeam(
+        snap,
+        BoardCell(7, 4),
+        kotlin.random.Random(42),
+      )!!
+    val illusionCell = afterBeam.lastIllusionaryBeamVfx?.illusionCell
+    assertNotNull(illusionCell)
+    assertTrue(afterBeam.cellMeta[illusionCell]?.isIllusion == true)
+    assertEquals(1, afterBeam.cellMeta.values.count { it.isIllusion })
+    assertEquals(PieceColor.WHITE, afterBeam.turn)
+
+    // White moves the illusion -> it disappears & opponent skips turn (turn advances to Black)
+    val illMove = MultiplayerChessEngine.legalMovesFrom(afterBeam, illusionCell!!).first()
+    val afterIllMove = MultiplayerChessEngine.applyMove(afterBeam, illMove)
+    assertNull(afterIllMove.board[illusionCell.row][illusionCell.col])
+    assertNull(afterIllMove.board[illMove.to.row][illMove.to.col])
+    assertEquals(PieceColor.BLACK, afterIllMove.turn)
+    assertNotNull(afterIllMove.lastIllusionTriggeredVfx)
   }
 
   @Test
@@ -420,26 +526,6 @@ class ChessEngineTest {
     assertTrue("Expected 2 or 3 dead pawns regenerated, got $spawnedPawns", spawnedPawns in 2..3)
     assertTrue(totalWhitePawnsAfter <= 8)
 
-    // 3. Verify if a player's King is dead in 3P Hex, turn-5 regen skips that player
-    var hex = MultiplayerChessEngine.initialSnapshot(GameMode.DUEL_3P, arcaneMode = true)
-    val hexGrid = hex.board.map { it.toMutableList() }.toMutableList()
-    val redKing = MultiplayerChessEngine.findKing(hex.board, PieceColor.RED)!!
-    hexGrid[redKing.row][redKing.col] = null
-    val redPawn =
-      hex.board.indices.firstNotNullOf { r ->
-        hex.board[r].indices.firstNotNullOfOrNull { c ->
-          val p = hex.board[r][c]
-          if (p == Piece(PieceColor.RED, PieceType.PAWN)) BoardCell(r, c) else null
-        }
-      }
-    hexGrid[redPawn.row][redPawn.col] = null
-    hex = hex.copy(board = hexGrid.map { it.toList() }, turnCount = 4)
-
-    val bluePawn = MultiplayerChessEngine.axialToCell(-2, 4)!!
-    val blueMove = MultiplayerChessEngine.legalMovesFrom(hex, bluePawn).first()
-    val afterTurn5 = MultiplayerChessEngine.applyMove(hex, blueMove)
-    assertEquals(5, afterTurn5.turnCount)
-    assertNull(afterTurn5.board[redPawn.row][redPawn.col])
   }
 
   @Test
@@ -1426,149 +1512,7 @@ class ChessEngineTest {
     assertEquals(Piece(PieceColor.WHITE, PieceType.CHECKER_MAN), snap.board[1][6])
   }
 
-  @Test
-  fun medievalType_28x20_walled8x8Kingdoms_wall7Hp_gate5HpSameColorPassOnly() {
-    val snap = MultiplayerChessEngine.initialSnapshot(GameMode.MEDIEVAL)
-    assertEquals(28, snap.gridSizeRows)
-    assertEquals(20, snap.gridCols)
-    assertEquals(4, snap.medievalMovesRemaining)
 
-    // Walls have 7 HP; 2 lined-up Gates per keep have 5 HP
-    assertEquals(PieceType.WALL, snap.board[18][5]?.type)
-    assertEquals(7, (snap.cellMeta[BoardCell(18, 5)] ?: com.example.chess.PieceMeta()).hp)
-    assertEquals(PieceType.GATE, snap.board[18][9]?.type)
-    assertEquals(PieceType.GATE, snap.board[18][10]?.type)
-    assertEquals(5, (snap.cellMeta[BoardCell(18, 9)] ?: com.example.chess.PieceMeta()).hp)
-    assertEquals(5, (snap.cellMeta[BoardCell(18, 10)] ?: com.example.chess.PieceMeta()).hp)
-
-    // Each kingdom has 30 combat pieces inside its 8x8 interior: 8 Pawns vs 22 noble/siege/support pieces
-    val whiteCombatList =
-      snap.board.flatten().filterNotNull().filter {
-        it.color == PieceColor.WHITE && it.type != PieceType.WALL && it.type != PieceType.GATE
-      }
-    val blackCombatList =
-      snap.board.flatten().filterNotNull().filter {
-        it.color == PieceColor.BLACK && it.type != PieceType.WALL && it.type != PieceType.GATE
-      }
-    assertEquals(30, whiteCombatList.size)
-    assertEquals(30, blackCombatList.size)
-    assertEquals(8, whiteCombatList.count { it.type == PieceType.PAWN })
-    assertEquals(22, whiteCombatList.count { it.type != PieceType.PAWN })
-    assertEquals(8, blackCombatList.count { it.type == PieceType.PAWN })
-    assertEquals(22, blackCombatList.count { it.type != PieceType.PAWN })
-
-    // Same-color Carriage (range 8 orthogonal/diagonal) can pass through allied White Gate at (18,9),
-    // while enemy Black Gate at (12,9) blocks White sliding movement (instead allows siege attack on the Gate)
-    val customGrid = List(28) { MutableList<Piece?>(20) { null } }
-    val customMeta = mutableMapOf<BoardCell, com.example.chess.PieceMeta>()
-    customGrid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    customGrid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    customGrid[20][9] = Piece(PieceColor.WHITE, PieceType.CARRIAGE)
-    customGrid[18][9] = Piece(PieceColor.WHITE, PieceType.GATE)
-    customMeta[BoardCell(18, 9)] = com.example.chess.PieceMeta(hp = 5)
-    customGrid[18][8] = Piece(PieceColor.WHITE, PieceType.WALL)
-    customMeta[BoardCell(18, 8)] = com.example.chess.PieceMeta(hp = 7)
-    customGrid[13][9] = Piece(PieceColor.BLACK, PieceType.GATE)
-    customMeta[BoardCell(13, 9)] = com.example.chess.PieceMeta(hp = 5)
-
-    val testSnap = snap.copy(board = customGrid.map { it.toList() }, cellMeta = customMeta)
-    val carriageTargets =
-      MultiplayerChessEngine.legalMovesFrom(testSnap, BoardCell(20, 9)).map { it.to }.toSet()
-
-    // Passed through allied White Gate at (18,9) onto (17,9)..(14,9)
-    assertTrue(BoardCell(17, 9) in carriageTargets)
-    assertTrue(BoardCell(14, 9) in carriageTargets)
-    // Can attack enemy Gate at (13,9), cannot pass behind it to (12,9)
-    assertTrue(BoardCell(13, 9) in carriageTargets)
-    assertFalse(BoardCell(12, 9) in carriageTargets)
-    // Cannot pass through allied Wall at (18,8)
-    assertFalse(BoardCell(18, 8) in carriageTargets)
-
-    // Attacking enemy Gate damages it from 5 HP -> 4 HP without stepping onto (13,9)
-    val hitGateMove =
-      MultiplayerChessEngine.legalMovesFrom(testSnap, BoardCell(20, 9)).first { it.to == BoardCell(13, 9) }
-    val afterHit = MultiplayerChessEngine.applyMove(testSnap, hitGateMove)
-    assertEquals(4, (afterHit.cellMeta[BoardCell(13, 9)] ?: com.example.chess.PieceMeta()).hp)
-    assertEquals(PieceType.GATE, afterHit.board[13][9]?.type)
-    assertEquals(PieceType.CARRIAGE, afterHit.board[20][9]?.type)
-  }
-
-  @Test
-  fun medievalType_4MovesPerTurn_carriageRideAndUnload_andMedicReviveGrayedFallenPiece() {
-    val grid = List(28) { MutableList<Piece?>(20) { null } }
-    grid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    grid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    grid[19][7] = Piece(PieceColor.WHITE, PieceType.CARRIAGE)
-    grid[20][7] = Piece(PieceColor.WHITE, PieceType.PAWN)
-    grid[20][8] = Piece(PieceColor.WHITE, PieceType.PAWN)
-    grid[18][10] = Piece(PieceColor.WHITE, PieceType.MEDIC)
-    grid[17][11] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // Will be taken by Black Rook
-    grid[15][11] = Piece(PieceColor.BLACK, PieceType.ROOK)
-
-    val base = MultiplayerChessEngine.initialSnapshot(GameMode.MEDIEVAL)
-    var snap = base.copy(board = grid.map { it.toList() }, cellMeta = emptyMap())
-
-    // Move 1/4: White Pawn (20,7) boards adjacent White Carriage at (19,7) via movement range
-    val boardMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(20, 7)).first {
-        it.to == BoardCell(19, 7) &&
-          it.moveKind == com.example.chess.MedievalMoveKind.BOARD_CARRIAGE
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, boardMove)
-    assertNull(snap.board[20][7])
-    assertEquals(1, (snap.cellMeta[BoardCell(19, 7)] ?: com.example.chess.PieceMeta()).carriagePassengers)
-    assertEquals(3, snap.medievalMovesRemaining)
-    assertEquals(PieceColor.WHITE, snap.turn)
-
-    // Move 2/4: Carriage moves range 8 (e.g. up to row 13, col 7)
-    val carriageMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(19, 7)).first { it.to == BoardCell(13, 7) }
-    snap = MultiplayerChessEngine.applyMove(snap, carriageMove)
-    assertEquals(1, (snap.cellMeta[BoardCell(13, 7)] ?: com.example.chess.PieceMeta()).carriagePassengers)
-    assertEquals(2, snap.medievalMovesRemaining)
-
-    // Move 3/4: Unload carried Pawn from (13,7) to adjacent (12,7)
-    val unloadMove =
-      MultiplayerChessEngine.medievalUnloadMovesForCarriage(snap, BoardCell(13, 7)).first {
-        it.to == BoardCell(12, 7)
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, unloadMove)
-    assertEquals(0, (snap.cellMeta[BoardCell(13, 7)] ?: com.example.chess.PieceMeta()).carriagePassengers)
-    assertEquals(Piece(PieceColor.WHITE, PieceType.PAWN), snap.board[12][7])
-    assertEquals(1, snap.medievalMovesRemaining)
-
-    // Move 4/4: Other White Pawn advances -> turn ends automatically and switches to Black with 4 moves
-    val fourthMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(20, 8)).first { it.to == BoardCell(19, 8) }
-    snap = MultiplayerChessEngine.applyMove(snap, fourthMove)
-    assertEquals(PieceColor.BLACK, snap.turn)
-    assertEquals(4, snap.medievalMovesRemaining)
-
-    // Black Rook captures White Knight at (17,11) -> stored grayed out in fallenPieces!
-    val rookCapture =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(15, 11)).first { it.to == BoardCell(17, 11) }
-    snap = MultiplayerChessEngine.applyMove(snap, rookCapture)
-    assertEquals(Piece(PieceColor.WHITE, PieceType.KNIGHT), snap.fallenPieces[BoardCell(17, 11)])
-
-    // Black passes turn via finishMedievalTurn so White Medic can revive Knight after Rook moves away
-    val rookRetreat =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(17, 11)).first { it.to == BoardCell(15, 11) }
-    snap = MultiplayerChessEngine.applyMove(snap, rookRetreat)
-    snap = MultiplayerChessEngine.finishMedievalTurn(snap)
-    assertEquals(PieceColor.WHITE, snap.turn)
-
-    // White Medic at (18,10) has fallen ally at (17,11) directly in movement range as REVIVE_ALLY!
-    val reviveMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(18, 10)).first {
-        it.to == BoardCell(17, 11) &&
-          it.moveKind == com.example.chess.MedievalMoveKind.REVIVE_ALLY
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, reviveMove)
-    assertNull(snap.fallenPieces[BoardCell(17, 11)])
-    assertEquals(Piece(PieceColor.WHITE, PieceType.KNIGHT), snap.board[17][11])
-    assertEquals(Piece(PieceColor.WHITE, PieceType.MEDIC), snap.board[18][10])
-    assertEquals(3, (snap.cellMeta[BoardCell(18, 10)] ?: com.example.chess.PieceMeta()).reviveCooldown)
-  }
 
   @Test
   fun settingsMenuAnimation_switchesBetweenDefaultAndSideways() {
@@ -1593,90 +1537,7 @@ class ChessEngineTest {
     assertTrue(com.example.ui.theme.BoardThemeOption.GLACIER in themes)
   }
 
-  @Test
-  fun medievalCarriage_carriesNonPawnPiecesAndUnloadsExactType() {
-    val grid = List(28) { MutableList<Piece?>(20) { null } }
-    grid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    grid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    grid[19][7] = Piece(PieceColor.WHITE, PieceType.CARRIAGE)
-    grid[20][7] = Piece(PieceColor.WHITE, PieceType.KNIGHT)
-    grid[19][8] = Piece(PieceColor.WHITE, PieceType.ARCHER)
 
-    val base = MultiplayerChessEngine.initialSnapshot(GameMode.MEDIEVAL)
-    var snap = base.copy(board = grid.map { it.toList() }, cellMeta = emptyMap())
-
-    val knightBoardMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(20, 7)).first {
-        it.to == BoardCell(19, 7) &&
-          it.moveKind == com.example.chess.MedievalMoveKind.BOARD_CARRIAGE
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, knightBoardMove)
-
-    val archerBoardMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(19, 8)).first {
-        it.to == BoardCell(19, 7) &&
-          it.moveKind == com.example.chess.MedievalMoveKind.BOARD_CARRIAGE
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, archerBoardMove)
-
-    val metaAfterBoard = snap.cellMeta[BoardCell(19, 7)]!!
-    assertEquals(listOf(PieceType.KNIGHT, PieceType.ARCHER), metaAfterBoard.carriageCargo)
-    assertEquals(2, metaAfterBoard.carriagePassengers)
-
-    val unload1 =
-      MultiplayerChessEngine.medievalUnloadMovesForCarriage(snap, BoardCell(19, 7)).first {
-        it.to == BoardCell(18, 7)
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, unload1)
-    assertEquals(Piece(PieceColor.WHITE, PieceType.ARCHER), snap.board[18][7])
-
-    val unload2 =
-      MultiplayerChessEngine.medievalUnloadMovesForCarriage(snap, BoardCell(19, 7)).first {
-        it.to == BoardCell(18, 8)
-      }
-    snap = MultiplayerChessEngine.applyMove(snap, unload2)
-    assertEquals(Piece(PieceColor.WHITE, PieceType.KNIGHT), snap.board[18][8])
-    assertEquals(0, snap.cellMeta[BoardCell(19, 7)]?.carriagePassengers ?: 0)
-  }
-
-  @Test
-  fun medievalArcher_horizontalDiagonalRangeAndOverwatchShot() {
-    val snapInitial = MultiplayerChessEngine.initialSnapshot(GameMode.MEDIEVAL)
-    assertTrue(snapInitial.board.flatten().any { it?.type == PieceType.ARCHER && it.color == PieceColor.WHITE })
-    assertTrue(snapInitial.board.flatten().any { it?.type == PieceType.ARCHER && it.color == PieceColor.BLACK })
-
-    val grid = List(28) { MutableList<Piece?>(20) { null } }
-    grid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    grid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    grid[15][7] = Piece(PieceColor.WHITE, PieceType.ARCHER)
-    grid[15][11] = Piece(PieceColor.BLACK, PieceType.PAWN)
-    grid[11][10] = Piece(PieceColor.BLACK, PieceType.ARCHER)
-    grid[13][7] = Piece(PieceColor.WHITE, PieceType.ROOK)
-
-    var snap = snapInitial.copy(board = grid.map { it.toList() }, cellMeta = emptyMap())
-    val archerMoves = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(15, 7)).map { it.to }.toSet()
-    assertTrue(BoardCell(15, 11) in archerMoves) // Horizontal shot
-    assertTrue(BoardCell(12, 4) in archerMoves) // Diagonal move dist 3
-    assertFalse(BoardCell(14, 7) in archerMoves) // Vertical move forbidden for Archer
-
-    // 1. White Archer shoots Black Pawn at (15,11) in place & triggers fast arrow VFX
-    val shotMove =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(15, 7)).first { it.to == BoardCell(15, 11) }
-    snap = MultiplayerChessEngine.applyMove(snap, shotMove)
-    assertEquals(Piece(PieceColor.WHITE, PieceType.ARCHER), snap.board[15][7])
-    assertNull(snap.board[15][11])
-    assertEquals(Piece(PieceColor.BLACK, PieceType.PAWN), snap.fallenPieces[BoardCell(15, 11)])
-    assertNotNull(snap.lastArcherArrowVfx)
-
-    // 2. White Rook moves to (11,7) -> enters Black Archer's horizontal overwatch range (11,10 -> 11,7, dist 3) and gets shot!
-    val rookStep =
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(13, 7)).first { it.to == BoardCell(11, 7) }
-    snap = MultiplayerChessEngine.applyMove(snap, rookStep)
-    assertNull(snap.board[11][7])
-    assertEquals(Piece(PieceColor.WHITE, PieceType.ROOK), snap.fallenPieces[BoardCell(11, 7)])
-    assertEquals(BoardCell(11, 10), snap.lastArcherArrowVfx?.fromCell)
-    assertEquals(BoardCell(11, 7), snap.lastArcherArrowVfx?.toCell)
-  }
 
   @Test
   fun skillBuilder_teleportMaxRange3_freezeBlocksAction_andExpandingCircleConfig() {
@@ -1859,258 +1720,7 @@ class ChessEngineTest {
     assertEquals(9, defSnap.cellMeta[BoardCell(4, 4)]?.hp)
   }
 
-  @Test
-  fun medievalMedic_revivesFallenAllyViaViewModelTap_andCarriagePassesThroughAlliesExceptWall() {
-    // 1. Carriage at (24, 7) behind White Pawn (23, 7) passes straight through allied units up to range 8,
-    // while Wall at (18, 7) blocks Carriage.
-    val initSnap = MultiplayerChessEngine.initialSnapshot(GameMode.MEDIEVAL)
-    val carriageMoves =
-      MultiplayerChessEngine.legalMovesFrom(initSnap, BoardCell(24, 7)).map { it.to }.toSet()
-    assertTrue(BoardCell(22, 7) in carriageMoves)
-    assertTrue(BoardCell(19, 7) in carriageMoves)
-    assertFalse(BoardCell(18, 7) in carriageMoves) // Blocked by allied WALL
-    assertFalse(BoardCell(17, 7) in carriageMoves) // Cannot pass through allied WALL
-    assertFalse(BoardCell(23, 7) in carriageMoves) // Cannot land directly on allied Pawn
 
-    // 2. Medic revive via ChessViewModel.onCellTap works end-to-end
-    val vm = ChessViewModel()
-    vm.startNewGame(gameMode = GameMode.MEDIEVAL)
-
-    // Advance White Pawn out through Gate (18,9) to (14,9), stage Medic to (23,9)
-    vm.onCellTap(BoardCell(23, 9)); vm.onCellTap(BoardCell(21, 9)) // W 1/4
-    vm.onCellTap(BoardCell(24, 8)); vm.onCellTap(BoardCell(23, 9)) // W 2/4 Medic behind Gate lane
-    vm.onCellTap(BoardCell(21, 9)); vm.onCellTap(BoardCell(20, 9)) // W 3/4
-    vm.onCellTap(BoardCell(20, 9)); vm.onCellTap(BoardCell(19, 9)) // W 4/4 -> Black
-    assertEquals(PieceColor.BLACK, vm.uiState.value.multiSnapshot.turn)
-
-    // Black Pawn passes through Black Gate (9,10) to (10,10)
-    vm.onCellTap(BoardCell(4, 10)); vm.onCellTap(BoardCell(6, 10))  // B 1/4
-    vm.onCellTap(BoardCell(6, 10)); vm.onCellTap(BoardCell(7, 10))  // B 2/4
-    vm.onCellTap(BoardCell(7, 10)); vm.onCellTap(BoardCell(8, 10))  // B 3/4
-    vm.onCellTap(BoardCell(8, 10)); vm.onCellTap(BoardCell(10, 10)) // B 4/4 (through Gate 9,10) -> White
-    assertEquals(PieceColor.WHITE, vm.uiState.value.multiSnapshot.turn)
-
-    // White Pawn steps out through Gate (18,9) to (14,9)
-    vm.onCellTap(BoardCell(19, 9)); vm.onCellTap(BoardCell(17, 9)) // W 1/4 (through Gate 18,9)
-    vm.onCellTap(BoardCell(17, 9)); vm.onCellTap(BoardCell(16, 9)) // W 2/4
-    vm.onCellTap(BoardCell(16, 9)); vm.onCellTap(BoardCell(15, 9)) // W 3/4
-    vm.onCellTap(BoardCell(15, 9)); vm.onCellTap(BoardCell(14, 9)) // W 4/4 -> Black
-    assertEquals(PieceColor.BLACK, vm.uiState.value.multiSnapshot.turn)
-
-    // Black Pawn advances (10,10) -> (13,10) -> captures White Pawn at (14,9)
-    vm.onCellTap(BoardCell(10, 10)); vm.onCellTap(BoardCell(11, 10)) // B 1/4
-    vm.onCellTap(BoardCell(11, 10)); vm.onCellTap(BoardCell(12, 10)) // B 2/4
-    vm.onCellTap(BoardCell(12, 10)); vm.onCellTap(BoardCell(13, 10)) // B 3/4
-    vm.onCellTap(BoardCell(13, 10)); vm.onCellTap(BoardCell(14, 9))  // B 4/4 (captures White Pawn) -> White
-    assertEquals(Piece(PieceColor.WHITE, PieceType.PAWN), vm.uiState.value.multiSnapshot.fallenPieces[BoardCell(14, 9)])
-    assertEquals(PieceColor.WHITE, vm.uiState.value.multiSnapshot.turn)
-
-    // White Medic advances through Gate (18,9) to (17,9)
-    vm.onCellTap(BoardCell(23, 9)); vm.onCellTap(BoardCell(20, 9)) // W 1/4
-    vm.onCellTap(BoardCell(20, 9)); vm.onCellTap(BoardCell(19, 9)) // W 2/4
-    vm.onCellTap(BoardCell(19, 9)); vm.onCellTap(BoardCell(17, 9)) // W 3/4 (through Gate 18,9)
-    vm.endMedievalTurn()
-    assertEquals(PieceColor.BLACK, vm.uiState.value.multiSnapshot.turn)
-
-    // Black Pawn steps diagonally clear (14,9) -> (15,10) and ends turn
-    vm.onCellTap(BoardCell(14, 9)); vm.onCellTap(BoardCell(15, 10)) // B 1/4
-    vm.endMedievalTurn()
-    assertEquals(PieceColor.WHITE, vm.uiState.value.multiSnapshot.turn)
-
-    // White Medic at (17,9) selects and taps fallen White Pawn straight ahead at (14,9) to revive!
-    vm.onCellTap(BoardCell(17, 9))
-    assertTrue(
-      vm.uiState.value.legalMovesForSelection.any {
-        it.to == BoardCell(14, 9) && it.moveKind == com.example.chess.MedievalMoveKind.REVIVE_ALLY
-      }
-    )
-    vm.onCellTap(BoardCell(14, 9))
-
-    val revivedSnap = vm.uiState.value.multiSnapshot
-    assertNull(revivedSnap.fallenPieces[BoardCell(14, 9)])
-    assertEquals(Piece(PieceColor.WHITE, PieceType.PAWN), revivedSnap.board[14][9])
-    assertEquals(Piece(PieceColor.WHITE, PieceType.MEDIC), revivedSnap.board[15][9])
-    assertEquals(3, revivedSnap.cellMeta[BoardCell(15, 9)]?.reviveCooldown)
-  }
-
-  @Test
-  fun medievalPawn_crissCrossDiagonalEmptyMoves_workInEngine() {
-    val grid = List(28) { MutableList<Piece?>(20) { null } }
-    grid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    grid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    grid[15][8] = Piece(PieceColor.WHITE, PieceType.PAWN)
-    grid[14][8] = Piece(PieceColor.WHITE, PieceType.WALL) // Blocks straight forward, diagonals still open!
-
-    val base = MultiplayerChessEngine.initialSnapshot(GameMode.MEDIEVAL)
-    val snap = base.copy(board = grid.map { it.toList() }, cellMeta = emptyMap())
-    val pawnTargets = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(15, 8)).map { it.to }.toSet()
-
-    assertFalse(BoardCell(14, 8) in pawnTargets)
-    assertTrue(BoardCell(14, 7) in pawnTargets) // Forward-left
-    assertTrue(BoardCell(14, 9) in pawnTargets) // Forward-right
-    assertTrue(BoardCell(15, 7) in pawnTargets) // Sideways left
-    assertTrue(BoardCell(15, 9) in pawnTargets) // Sideways right
-    assertTrue(BoardCell(16, 8) in pawnTargets) // Backward
-    assertTrue(BoardCell(16, 7) in pawnTargets) // Backward-left
-    assertTrue(BoardCell(16, 9) in pawnTargets) // Backward-right
-  }
-
-  @Test
-  fun medievalCarriage_multiTapCyclesCargoIndex_andNonMoveTapCancels() {
-    val grid = List(28) { MutableList<Piece?>(20) { null } }
-    grid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    grid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    grid[20][9] = Piece(PieceColor.WHITE, PieceType.CARRIAGE)
-    val meta =
-      mapOf(
-        BoardCell(20, 9) to
-          com.example.chess.PieceMeta(
-            carriagePassengers = 2,
-            carriageCargo = listOf(PieceType.KNIGHT, PieceType.ARCHER),
-          )
-      )
-
-    val vm = ChessViewModel()
-    vm.startNewGame(gameMode = GameMode.MEDIEVAL)
-    // Inject occupied carriage via boarding two units on the actual initial board?
-    // Even simpler: use White Knight (24,9) -> wait, use White Pawn (23,7) -> Board Carriage at (24,7)
-    // and White Medic (24,8) -> Board Carriage at (24,7)!
-    vm.onCellTap(BoardCell(23, 7)); vm.onCellTap(BoardCell(24, 7)) // W 1/4: Pawn boards Carriage
-    vm.onCellTap(BoardCell(24, 8)); vm.onCellTap(BoardCell(24, 7)) // W 2/4: Medic boards Carriage
-    val boardedCargo = vm.uiState.value.multiSnapshot.cellMeta[BoardCell(24, 7)]?.carriageCargo
-    assertEquals(listOf(PieceType.PAWN, PieceType.MEDIC), boardedCargo)
-
-    // Tap 1 selects Carriage (normal movement range)
-    vm.onCellTap(BoardCell(24, 7))
-    assertFalse(vm.uiState.value.isCarriageUnloadRange)
-
-    // Tap 2 enters drop-off mode at index 0 (PAWN)
-    vm.onCellTap(BoardCell(24, 7))
-    assertTrue(vm.uiState.value.isCarriageUnloadRange)
-    assertEquals(0, vm.uiState.value.carriageUnloadIndex)
-
-    // Tap 3 cycles to index 1 (MEDIC)
-    vm.onCellTap(BoardCell(24, 7))
-    assertTrue(vm.uiState.value.isCarriageUnloadRange)
-    assertEquals(1, vm.uiState.value.carriageUnloadIndex)
-
-    // Tapping an unrelated non-dropoff cell cancels unload mode & selection
-    vm.onCellTap(BoardCell(15, 0))
-    assertFalse(vm.uiState.value.isCarriageUnloadRange)
-    assertNull(vm.uiState.value.selectedCell)
-    assertTrue(vm.uiState.value.legalMovesForSelection.isEmpty())
-
-    // Re-enter dropoff mode, cycle to index 1 (MEDIC), and unload onto (23,7) -> deploys MEDIC!
-    vm.onCellTap(BoardCell(24, 7)) // select
-    vm.onCellTap(BoardCell(24, 7)) // dropoff idx 0
-    vm.onCellTap(BoardCell(24, 7)) // dropoff idx 1 (MEDIC)
-    vm.onCellTap(BoardCell(23, 7)) // unload onto empty (23,7)
-    assertEquals(Piece(PieceColor.WHITE, PieceType.MEDIC), vm.uiState.value.multiSnapshot.board[23][7])
-  }
-
-  @Test
-  fun expandedMedieval_outposts4x4_15sTicksAndCarryDropoffAndRecruitInsideKeepOnly() {
-    // 1. Outpost spawn count (2 or 3), 4x4 size, far from Kingdoms, opposite side-wall dropoffs
-    val snap2 = com.example.chess.MedievalCheckersEngine.initialMedievalSnapshot(outpostCount = 2)
-    assertEquals(2, snap2.resourceOutposts.size)
-    val snap3 = com.example.chess.MedievalCheckersEngine.initialMedievalSnapshot(outpostCount = 3)
-    assertEquals(3, snap3.resourceOutposts.size)
-    assertTrue(snap3.resourceOutposts.all { it.size == 4 && it.topLeft.row == 12 })
-
-    // Opposite side-wall Resource Depots are strictly INSIDE Keep walls (cols 6 & 13)
-    assertTrue(BoardCell(21, 6) in snap3.resourceDropoffs[PieceColor.WHITE]!!)
-    assertTrue(BoardCell(22, 6) in snap3.resourceDropoffs[PieceColor.WHITE]!!)
-    assertTrue(BoardCell(21, 13) in snap3.resourceDropoffs[PieceColor.WHITE]!!)
-    assertTrue(BoardCell(22, 13) in snap3.resourceDropoffs[PieceColor.WHITE]!!)
-    assertFalse(BoardCell(22, 4) in snap3.resourceDropoffs[PieceColor.WHITE]!!)
-    assertTrue(BoardCell(5, 6) in snap3.resourceDropoffs[PieceColor.BLACK]!!)
-    assertTrue(BoardCell(6, 6) in snap3.resourceDropoffs[PieceColor.BLACK]!!)
-    assertTrue(BoardCell(5, 13) in snap3.resourceDropoffs[PieceColor.BLACK]!!)
-    assertTrue(BoardCell(6, 13) in snap3.resourceDropoffs[PieceColor.BLACK]!!)
-    assertFalse(BoardCell(4, 4) in snap3.resourceDropoffs[PieceColor.BLACK]!!)
-
-    // 2. Outpost production: 15s -> 50%, 30s -> 100% -> 1 box, capped at 5 boxes
-    var ticked = com.example.chess.MedievalCheckersEngine.tickResourceOutposts(snap3, 15_000L)
-    assertEquals(0, ticked.resourceOutposts[0].boxes)
-    assertEquals(50, ticked.resourceOutposts[0].progressPercent)
-
-    ticked = com.example.chess.MedievalCheckersEngine.tickResourceOutposts(ticked, 15_000L)
-    assertEquals(1, ticked.resourceOutposts[0].boxes)
-    assertEquals(0, ticked.resourceOutposts[0].progressPercent)
-
-    ticked = com.example.chess.MedievalCheckersEngine.tickResourceOutposts(ticked, 200_000L)
-    assertEquals(5, ticked.resourceOutposts[0].boxes)
-    assertEquals(0, ticked.resourceOutposts[0].progressPercent)
-
-    // 3. Per-piece carry limits
-    assertEquals(1, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.PAWN))
-    assertEquals(2, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.ROOK))
-    assertEquals(3, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.KNIGHT))
-    assertEquals(3, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.BISHOP))
-    assertEquals(2, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.QUEEN))
-    assertEquals(5, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.CARRIAGE))
-    assertEquals(1, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.MEDIC))
-    assertEquals(2, com.example.chess.MedievalCheckersEngine.carryCapacity(PieceType.ARCHER))
-
-    // 4. Carriage steps into Outpost 1 (12..15, 0..3) holding 5 boxes, picks up all 5,
-    // and delivers to White's inside left depot (22,6) -> +50 resource units (500 tenths)
-    val grid = List(28) { MutableList<Piece?>(20) { null } }
-    grid[26][10] = Piece(PieceColor.WHITE, PieceType.KING)
-    grid[1][10] = Piece(PieceColor.BLACK, PieceType.KING)
-    grid[16][2] = Piece(PieceColor.WHITE, PieceType.CARRIAGE)
-    var harvestSnap = ticked.copy(board = grid.map { it.toList() }, cellMeta = emptyMap())
-
-    val enterOutpost =
-      MultiplayerChessEngine.legalMovesFrom(harvestSnap, BoardCell(16, 2)).first { it.to == BoardCell(14, 2) }
-    harvestSnap = MultiplayerChessEngine.applyMove(harvestSnap, enterOutpost)
-    assertEquals(5, harvestSnap.cellMeta[BoardCell(14, 2)]?.carriedBoxes)
-    assertEquals(0, harvestSnap.resourceOutposts[0].boxes)
-
-    val moveDiag =
-      MultiplayerChessEngine.legalMovesFrom(harvestSnap, BoardCell(14, 2)).first { it.to == BoardCell(18, 6) }
-    harvestSnap = MultiplayerChessEngine.applyMove(harvestSnap, moveDiag)
-    val moveToDropoff =
-      MultiplayerChessEngine.legalMovesFrom(harvestSnap, BoardCell(18, 6)).first { it.to == BoardCell(22, 6) }
-    harvestSnap = MultiplayerChessEngine.applyMove(harvestSnap, moveToDropoff)
-    assertEquals(0, harvestSnap.cellMeta[BoardCell(22, 6)]?.carriedBoxes ?: 0)
-    assertEquals(500, harvestSnap.medievalResourcesTenths[PieceColor.WHITE]) // 5 boxes * 10 = 50.0 units
-
-    // 5. Recruit costs & inside-Keep-only placement
-    assertEquals(25, com.example.chess.MedievalRecruitOption.PAWN.costTenths)
-    assertEquals(25, com.example.chess.MedievalRecruitOption.KNIGHT.costTenths)
-    assertEquals(50, com.example.chess.MedievalRecruitOption.ROOK.costTenths)
-    assertEquals(50, com.example.chess.MedievalRecruitOption.BISHOP.costTenths)
-    assertEquals(50, com.example.chess.MedievalRecruitOption.CARRIAGE.costTenths)
-    assertEquals(50, com.example.chess.MedievalRecruitOption.ARCHER.costTenths)
-    assertEquals(75, com.example.chess.MedievalRecruitOption.MEDIC.costTenths)
-    assertEquals(150, com.example.chess.MedievalRecruitOption.QUEEN.costTenths)
-
-    // Cannot place outside Kingdom walls (e.g., (16, 9) or inside Black Keep (5, 8))
-    assertNull(
-      MultiplayerChessEngine.executeMedievalRecruit(
-        harvestSnap,
-        com.example.chess.MedievalRecruitOption.QUEEN,
-        BoardCell(16, 9),
-      )
-    )
-    assertNull(
-      MultiplayerChessEngine.executeMedievalRecruit(
-        harvestSnap,
-        com.example.chess.MedievalRecruitOption.QUEEN,
-        BoardCell(5, 8),
-      )
-    )
-
-    // Can place inside White Keep walls at (22, 9) for 15 resource units (50.0 - 15.0 = 35.0)
-    val recruited =
-      MultiplayerChessEngine.executeMedievalRecruit(
-        harvestSnap,
-        com.example.chess.MedievalRecruitOption.QUEEN,
-        BoardCell(22, 9),
-      )!!
-    assertEquals(Piece(PieceColor.WHITE, PieceType.QUEEN), recruited.board[22][9])
-    assertEquals(350, recruited.medievalResourcesTenths[PieceColor.WHITE])
-  }
 
   @Test
   fun codingStudio_manualHasOver10CommandsAndAutoBuildsMultiLaneTimeline() {

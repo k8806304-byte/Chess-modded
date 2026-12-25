@@ -1,0 +1,661 @@
+package com.example.chess
+
+import com.example.studio.CustomMovementProfile
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sign
+import kotlin.random.Random
+
+enum class JuggernautSkill(
+  val label: String,
+  val shortLabel: String,
+  val cooldown: Int,
+  val desc: String,
+) {
+  UNSTABLE_ORB(
+    label = "Unstable Orb",
+    shortLabel = "Orb",
+    cooldown = 2,
+    desc = "Energized ball zaps enemies within 3 cells (Stunned)",
+  ),
+  HELL_PATH(
+    label = "Hell Path",
+    shortLabel = "Hell Path",
+    cooldown = 2,
+    desc = "Charge up to 5 cells & leave 4-turn recoil fire",
+  ),
+  ILLUSIONARY_BEAM(
+    label = "Illusionary Beam",
+    shortLabel = "Illusion",
+    cooldown = 3,
+    desc = "Rainbow 3×3 beam makes 1 hit enemy an illusion",
+  ),
+}
+
+data class UnstableOrbVfxEvent(
+  val id: Long,
+  val orbCell: BoardCell,
+  val zappedCells: List<BoardCell>,
+)
+
+data class HellPathVfxEvent(
+  val id: Long,
+  val path: List<BoardCell>,
+)
+
+data class IllusionaryBeamVfxEvent(
+  val id: Long,
+  val fromCell: BoardCell,
+  val targetCell: BoardCell,
+  val beamCells: List<BoardCell>,
+  val illusionCell: BoardCell?,
+)
+
+data class JuggernautHitVfxEvent(
+  val id: Long,
+  val cell: BoardCell,
+  val remainingHp: Int,
+)
+
+data class IllusionTriggeredVfxEvent(
+  val id: Long,
+  val cell: BoardCell,
+)
+
+object JuggernautEngine {
+  const val BOARD_SIZE = 8
+  const val BOSS_MAX_HP = 5
+  const val ORB_ZAP_RANGE = 3
+  const val HELL_PATH_MAX_STEPS = 5
+  const val SCOURGE_FIRE_DURATION = 4
+  const val STUN_DURATION_TURNS = 2
+  const val SURVIVAL_TARGET_TURNS = 15
+
+  fun initialSnapshot(arcaneMode: Boolean = false): MultiSnapshot {
+    val grid = List(BOARD_SIZE) { MutableList<Piece?>(BOARD_SIZE) { null } }
+
+    // White challenger army (standard back rank + pawns)
+    val backRank =
+      listOf(
+        PieceType.ROOK,
+        PieceType.KNIGHT,
+        PieceType.BISHOP,
+        PieceType.QUEEN,
+        PieceType.KING,
+        PieceType.BISHOP,
+        PieceType.KNIGHT,
+        PieceType.ROOK,
+      )
+    backRank.forEachIndexed { col, type ->
+      grid[7][col] = Piece(PieceColor.WHITE, type)
+      grid[6][col] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    }
+
+    // Black Juggernaut Boss (Phase 1 Balanced: Rook movement, 5 HP, cannot attack)
+    val bossStart = BoardCell(0, 4)
+    grid[bossStart.row][bossStart.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+
+    val board = grid.map { it.toList() }
+    val meta = mapOf(bossStart to PieceMeta(hp = BOSS_MAX_HP))
+
+    return MultiSnapshot(
+      gameMode = GameMode.JUGGERNAUT,
+      arcaneMode = arcaneMode,
+      gridSizeRows = BOARD_SIZE,
+      gridCols = BOARD_SIZE,
+      board = board,
+      initialBoard = board,
+      cellMeta = meta,
+      turn = PieceColor.WHITE,
+      turnCount = 0,
+      activePlayers = listOf(PieceColor.WHITE, PieceColor.BLACK),
+      eliminatedPlayers = emptySet(),
+      inCheckColors = emptySet(),
+      lastMoveFrom = null,
+      lastMoveTo = null,
+      winner = null,
+      isDraw = false,
+      snapshot2P = null,
+      killsByColor = mapOf(PieceColor.WHITE to 0, PieceColor.BLACK to 0),
+      juggernautTurnsSurvived = 0,
+      scourgeFireTurns = emptyMap(),
+      juggernautSkillCooldowns = emptyMap(),
+    )
+  }
+
+  fun findBossCell(board: List<List<Piece?>>): BoardCell? {
+    for (r in board.indices) {
+      for (c in board[r].indices) {
+        if (board[r][c]?.type == PieceType.JUGGERNAUT) return BoardCell(r, c)
+      }
+    }
+    return null
+  }
+
+  fun inBounds(r: Int, c: Int): Boolean = r in 0 until BOARD_SIZE && c in 0 until BOARD_SIZE
+
+  fun canUseSkill(state: MultiSnapshot, skill: JuggernautSkill): Boolean {
+    if (state.gameMode != GameMode.JUGGERNAUT || state.isTerminal) return false
+    if (state.turn != PieceColor.BLACK) return false
+    if (findBossCell(state.board) == null) return false
+    return (state.juggernautSkillCooldowns[skill] ?: 0) == 0
+  }
+
+  fun legalMovesForCell(
+    state: MultiSnapshot,
+    cell: BoardCell,
+    universalMovements: Map<PieceType, CustomMovementProfile> = emptyMap(),
+  ): List<MultiMove> {
+    if (state.isTerminal) return emptyList()
+    val piece = state.board.getOrNull(cell.row)?.getOrNull(cell.col) ?: return emptyList()
+    if (piece.color != state.turn) return emptyList()
+    val meta = state.cellMeta[cell]
+    if ((meta?.frozenTurns ?: 0) > 0 || (meta?.stunTurns ?: 0) > 0) return emptyList()
+
+    val moves = mutableListOf<MultiMove>()
+
+    // Juggernaut Boss: Rook template ONLY, CANNOT attack
+    if (piece.type == PieceType.JUGGERNAUT) {
+      val dirs = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+      for ((dr, dc) in dirs) {
+        var r = cell.row + dr
+        var c = cell.col + dc
+        while (inBounds(r, c)) {
+          if (state.board[r][c] != null) break // cannot attack or jump
+          moves.add(MultiMove(from = cell, to = BoardCell(r, c), piece = piece))
+          r += dr
+          c += dc
+        }
+      }
+      return moves
+    }
+
+    // White challenger pieces
+    fun addMove(nr: Int, nc: Int, promo: PieceType? = null) {
+      if (!inBounds(nr, nc)) return
+      val occ = state.board[nr][nc]
+      if (occ != null && occ.color == piece.color) return
+      moves.add(
+        MultiMove(
+          from = cell,
+          to = BoardCell(nr, nc),
+          piece = piece,
+          capturedPiece = occ,
+          promotion = promo,
+        )
+      )
+    }
+
+    fun slide(dirs: List<Pair<Int, Int>>) {
+      for ((dr, dc) in dirs) {
+        var r = cell.row + dr
+        var c = cell.col + dc
+        while (inBounds(r, c)) {
+          val occ = state.board[r][c]
+          if (occ == null) {
+            moves.add(MultiMove(cell, BoardCell(r, c), piece))
+          } else {
+            if (occ.color != piece.color) {
+              moves.add(MultiMove(cell, BoardCell(r, c), piece, capturedPiece = occ))
+            }
+            break
+          }
+          r += dr
+          c += dc
+        }
+      }
+    }
+
+    when (piece.type) {
+      PieceType.PAWN -> {
+        val dir = -1
+        val oneR = cell.row + dir
+        if (inBounds(oneR, cell.col) && state.board[oneR][cell.col] == null) {
+          if (oneR == 0) addMove(oneR, cell.col, PieceType.QUEEN) else addMove(oneR, cell.col)
+          val twoR = cell.row + 2 * dir
+          if (cell.row == 6 && inBounds(twoR, cell.col) && state.board[twoR][cell.col] == null) {
+            addMove(twoR, cell.col)
+          }
+        }
+        for (dc in listOf(-1, 1)) {
+          val nc = cell.col + dc
+          if (inBounds(oneR, nc)) {
+            val occ = state.board[oneR][nc]
+            if (occ != null && occ.color != piece.color) {
+              if (oneR == 0) addMove(oneR, nc, PieceType.QUEEN) else addMove(oneR, nc)
+            }
+          }
+        }
+      }
+      PieceType.KNIGHT,
+      PieceType.HORSE -> {
+        val leaps = listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
+        leaps.forEach { (dr, dc) -> addMove(cell.row + dr, cell.col + dc) }
+      }
+      PieceType.BISHOP,
+      PieceType.ENHANCED_BISHOP -> slide(listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1))
+      PieceType.ROOK,
+      PieceType.ENHANCED_ROOK -> slide(listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1))
+      PieceType.QUEEN ->
+        slide(
+          listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1, -1 to -1, -1 to 1, 1 to -1, 1 to 1)
+        )
+      PieceType.KING -> {
+        for (dr in -1..1) {
+          for (dc in -1..1) {
+            if (dr == 0 && dc == 0) continue
+            addMove(cell.row + dr, cell.col + dc)
+          }
+        }
+      }
+      else -> Unit
+    }
+
+    // Apply universal coded movement overrides if any
+    val customProfile = universalMovements[piece.type]
+    if (customProfile != null) {
+      if (customProfile.slideOrthogonal) {
+        slide(listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1))
+      }
+      if (customProfile.slideDiagonal) {
+        slide(listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1))
+      }
+      if (customProfile.knightLeaps) {
+        listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
+          .forEach { (dr, dc) -> addMove(cell.row + dr, cell.col + dc) }
+      }
+    }
+
+    return moves.distinctBy { it.to to it.promotion }
+  }
+
+  fun applyMove(state: MultiSnapshot, move: MultiMove): MultiSnapshot {
+    if (state.isTerminal) return state
+    val mover = move.piece
+    val grid = state.board.map { it.toMutableList() }.toMutableList()
+    val meta = state.cellMeta.toMutableMap()
+    val fromMeta = meta[move.from] ?: PieceMeta()
+    var nextVfxSeq = state.vfxSeq
+    var lastHit = state.lastJuggernautHitVfx
+    var lastIllusionTrigger = state.lastIllusionTriggeredVfx
+
+    // 1. If the opponent moves an ILLUSION piece -> illusion disappears & opponent skips turn!
+    if (fromMeta.isIllusion) {
+      grid[move.from.row][move.from.col] = null
+      meta.remove(move.from)
+      nextVfxSeq += 1L
+      lastIllusionTrigger = IllusionTriggeredVfxEvent(nextVfxSeq, move.from)
+      return finishTurn(
+        state = state,
+        board = grid.map { it.toList() },
+        meta = meta,
+        lastFrom = move.from,
+        lastTo = move.from,
+        vfxSeq = nextVfxSeq,
+        lastHit = lastHit,
+        lastIllusionTrigger = lastIllusionTrigger,
+        winnerOverride = null,
+      )
+    }
+
+    val targetPiece = grid[move.to.row][move.to.col]
+
+    // 2. White attacking the Juggernaut deals 1 HP damage (attacker stays put until HP hits 0)
+    if (targetPiece?.type == PieceType.JUGGERNAUT && mover.color == PieceColor.WHITE) {
+      val bossMeta = meta[move.to] ?: PieceMeta(hp = BOSS_MAX_HP)
+      val nextHp = (bossMeta.hp - 1).coerceAtLeast(0)
+      nextVfxSeq += 1L
+      lastHit = JuggernautHitVfxEvent(nextVfxSeq, move.to, nextHp)
+
+      return if (nextHp <= 0) {
+        grid[move.to.row][move.to.col] = move.promotion?.let { Piece(mover.color, it) } ?: mover
+        grid[move.from.row][move.from.col] = null
+        meta.remove(move.to)
+        meta.remove(move.from)
+        meta[move.to] = fromMeta
+        finishTurn(
+          state = state,
+          board = grid.map { it.toList() },
+          meta = meta,
+          lastFrom = move.from,
+          lastTo = move.to,
+          vfxSeq = nextVfxSeq,
+          lastHit = lastHit,
+          lastIllusionTrigger = lastIllusionTrigger,
+          winnerOverride = PieceColor.WHITE,
+        )
+      } else {
+        meta[move.to] = bossMeta.copy(hp = nextHp)
+        finishTurn(
+          state = state,
+          board = grid.map { it.toList() },
+          meta = meta,
+          lastFrom = move.from,
+          lastTo = move.to,
+          vfxSeq = nextVfxSeq,
+          lastHit = lastHit,
+          lastIllusionTrigger = lastIllusionTrigger,
+          winnerOverride = null,
+        )
+      }
+    }
+
+    // 3. Normal move — check if destination has Scourge Flaming Fire -> recoil 1 cell away!
+    var landingCell = move.to
+    val fireTurns = state.scourgeFireTurns[move.to] ?: 0
+    if (fireTurns > 0) {
+      val stepDr = (move.to.row - move.from.row).sign
+      val stepDc = (move.to.col - move.from.col).sign
+      val recoilR = move.to.row - stepDr
+      val recoilC = move.to.col - stepDc
+      val recoilCell = BoardCell(recoilR, recoilC)
+      landingCell =
+        if (inBounds(recoilR, recoilC) && (recoilCell == move.from || grid[recoilR][recoilC] == null)) {
+          recoilCell
+        } else {
+          move.from
+        }
+    }
+
+    val placedPiece = move.promotion?.let { Piece(mover.color, it) } ?: mover
+    grid[move.from.row][move.from.col] = null
+    meta.remove(move.from)
+    grid[landingCell.row][landingCell.col] = placedPiece
+    meta[landingCell] = fromMeta
+
+    return finishTurn(
+      state = state,
+      board = grid.map { it.toList() },
+      meta = meta,
+      lastFrom = move.from,
+      lastTo = landingCell,
+      vfxSeq = nextVfxSeq,
+      lastHit = lastHit,
+      lastIllusionTrigger = lastIllusionTrigger,
+      winnerOverride = null,
+    )
+  }
+
+  /** Skill 1: Unstable Orb — energized ball zaps all enemies within 3-cell range (Stunned). */
+  fun executeUnstableOrb(state: MultiSnapshot, orbCell: BoardCell): MultiSnapshot? {
+    if (!canUseSkill(state, JuggernautSkill.UNSTABLE_ORB)) return null
+    if (!inBounds(orbCell.row, orbCell.col)) return null
+
+    val meta = state.cellMeta.toMutableMap()
+    val zapped = mutableListOf<BoardCell>()
+    for (r in 0 until BOARD_SIZE) {
+      for (c in 0 until BOARD_SIZE) {
+        val occ = state.board[r][c] ?: continue
+        if (occ.color != PieceColor.BLACK) {
+          val dist = maxOf(abs(r - orbCell.row), abs(c - orbCell.col))
+          if (dist <= ORB_ZAP_RANGE) {
+            val targetCell = BoardCell(r, c)
+            val prev = meta[targetCell] ?: PieceMeta()
+            meta[targetCell] = prev.copy(stunTurns = STUN_DURATION_TURNS)
+            zapped.add(targetCell)
+          }
+        }
+      }
+    }
+
+    val nextSeq = state.vfxSeq + 1L
+    val nextCds = state.juggernautSkillCooldowns.toMutableMap()
+    nextCds[JuggernautSkill.UNSTABLE_ORB] = JuggernautSkill.UNSTABLE_ORB.cooldown
+
+    return finishTurn(
+      state = state.copy(
+        juggernautSkillCooldowns = nextCds,
+        lastUnstableOrbVfx = UnstableOrbVfxEvent(nextSeq, orbCell, zapped),
+      ),
+      board = state.board,
+      meta = meta,
+      lastFrom = findBossCell(state.board),
+      lastTo = orbCell,
+      vfxSeq = nextSeq,
+      lastHit = state.lastJuggernautHitVfx,
+      lastIllusionTrigger = state.lastIllusionTriggeredVfx,
+      winnerOverride = null,
+      skipCooldownTickFor = JuggernautSkill.UNSTABLE_ORB,
+    )
+  }
+
+  /** Calculates the straight or diagonal charge path (max 5 cells) from Juggernaut toward [targetCell]. */
+  fun hellPathCells(
+    state: MultiSnapshot,
+    bossCell: BoardCell,
+    targetCell: BoardCell,
+  ): List<BoardCell> {
+    if (targetCell == bossCell) return emptyList()
+    val drRaw = targetCell.row - bossCell.row
+    val dcRaw = targetCell.col - bossCell.col
+    val absR = abs(drRaw)
+    val absC = abs(dcRaw)
+
+    val (dr, dc) =
+      when {
+        absR == 0 && absC > 0 -> 0 to dcRaw.sign
+        absC == 0 && absR > 0 -> drRaw.sign to 0
+        absR == absC && absR > 0 -> drRaw.sign to dcRaw.sign
+        // Snap non-exact tap to nearest of the 8 straight/diagonal directions
+        absR > absC * 2 -> drRaw.sign to 0
+        absC > absR * 2 -> 0 to dcRaw.sign
+        else -> drRaw.sign to dcRaw.sign
+      }
+
+    val path = mutableListOf<BoardCell>()
+    var r = bossCell.row + dr
+    var c = bossCell.col + dc
+    repeat(HELL_PATH_MAX_STEPS) {
+      if (!inBounds(r, c)) return path
+      if (state.board[r][c] != null) return path
+      path.add(BoardCell(r, c))
+      r += dr
+      c += dc
+    }
+    return path
+  }
+
+  /** Skill 2: Hell Path — charges in a straight/diagonal direction (max 5 cells), leaving 4-turn Scourge fire. */
+  fun executeHellPath(state: MultiSnapshot, targetCell: BoardCell): MultiSnapshot? {
+    if (!canUseSkill(state, JuggernautSkill.HELL_PATH)) return null
+    val bossCell = findBossCell(state.board) ?: return null
+    val steps = hellPathCells(state, bossCell, targetCell)
+    if (steps.isEmpty()) return null
+
+    val dest = steps.last()
+    val grid = state.board.map { it.toMutableList() }.toMutableList()
+    val meta = state.cellMeta.toMutableMap()
+    val bossPiece = grid[bossCell.row][bossCell.col] ?: return null
+    val bossMeta = meta[bossCell] ?: PieceMeta(hp = BOSS_MAX_HP)
+
+    grid[bossCell.row][bossCell.col] = null
+    meta.remove(bossCell)
+    grid[dest.row][dest.col] = bossPiece
+    meta[dest] = bossMeta
+
+    // Leave behind Scourge flaming-hot fire on start + all intermediate squares traversed (4 turns)
+    val nextFire = state.scourgeFireTurns.toMutableMap()
+    nextFire[bossCell] = SCOURGE_FIRE_DURATION
+    steps.dropLast(1).forEach { nextFire[it] = SCOURGE_FIRE_DURATION }
+
+    val fullTrail = listOf(bossCell) + steps
+    val nextSeq = state.vfxSeq + 1L
+    val nextCds = state.juggernautSkillCooldowns.toMutableMap()
+    nextCds[JuggernautSkill.HELL_PATH] = JuggernautSkill.HELL_PATH.cooldown
+
+    return finishTurn(
+      state = state.copy(
+        scourgeFireTurns = nextFire,
+        juggernautSkillCooldowns = nextCds,
+        lastHellPathVfx = HellPathVfxEvent(nextSeq, fullTrail),
+      ),
+      board = grid.map { it.toList() },
+      meta = meta,
+      lastFrom = bossCell,
+      lastTo = dest,
+      vfxSeq = nextSeq,
+      lastHit = state.lastJuggernautHitVfx,
+      lastIllusionTrigger = state.lastIllusionTriggeredVfx,
+      winnerOverride = null,
+      skipCooldownTickFor = JuggernautSkill.HELL_PATH,
+    )
+  }
+
+  /** Computes all cells hit by a wide Rainbow 3×3 spectral beam fired along any angle from [from] through [target]. */
+  fun beamCellsForIllusionaryBeam(from: BoardCell, target: BoardCell): List<BoardCell> {
+    val dx = (target.col - from.col).toFloat()
+    val dy = (target.row - from.row).toFloat()
+    val len = hypot(dx, dy)
+    if (len < 0.01f) return emptyList()
+    val ux = dx / len
+    val uy = dy / len
+
+    val hit = mutableListOf<BoardCell>()
+    for (r in 0 until BOARD_SIZE) {
+      for (c in 0 until BOARD_SIZE) {
+        if (r == from.row && c == from.col) continue
+        val px = (c - from.col).toFloat()
+        val py = (r - from.row).toFloat()
+        val proj = px * ux + py * uy
+        if (proj <= 0f) continue
+        val perp = abs(px * uy - py * ux)
+        if (perp <= 1.45f) {
+          hit.add(BoardCell(r, c))
+        }
+      }
+    }
+    return hit
+  }
+
+  /** Skill 3: Illusionary Beam — fires a Rainbow 3×3 beam at any angle; 1 random hit enemy becomes an illusion. */
+  fun executeIllusionaryBeam(
+    state: MultiSnapshot,
+    targetCell: BoardCell,
+    rng: Random = Random.Default,
+  ): MultiSnapshot? {
+    if (!canUseSkill(state, JuggernautSkill.ILLUSIONARY_BEAM)) return null
+    val bossCell = findBossCell(state.board) ?: return null
+    val beamCells = beamCellsForIllusionaryBeam(bossCell, targetCell)
+    if (beamCells.isEmpty()) return null
+
+    val enemyHits =
+      beamCells.filter { c ->
+        val p = state.board[c.row][c.col]
+        p != null && p.color != PieceColor.BLACK && !(state.cellMeta[c]?.isIllusion == true)
+      }
+    val preferred = enemyHits.filter { state.board[it.row][it.col]?.type != PieceType.KING }
+    val chosenPool = if (preferred.isNotEmpty()) preferred else enemyHits
+    val illusionCell = if (chosenPool.isNotEmpty()) chosenPool[rng.nextInt(chosenPool.size)] else null
+
+    val meta = state.cellMeta.toMutableMap()
+    if (illusionCell != null) {
+      val prev = meta[illusionCell] ?: PieceMeta()
+      meta[illusionCell] = prev.copy(isIllusion = true)
+    }
+
+    val nextSeq = state.vfxSeq + 1L
+    val nextCds = state.juggernautSkillCooldowns.toMutableMap()
+    nextCds[JuggernautSkill.ILLUSIONARY_BEAM] = JuggernautSkill.ILLUSIONARY_BEAM.cooldown
+
+    return finishTurn(
+      state = state.copy(
+        juggernautSkillCooldowns = nextCds,
+        lastIllusionaryBeamVfx =
+          IllusionaryBeamVfxEvent(
+            id = nextSeq,
+            fromCell = bossCell,
+            targetCell = targetCell,
+            beamCells = beamCells,
+            illusionCell = illusionCell,
+          ),
+      ),
+      board = state.board,
+      meta = meta,
+      lastFrom = bossCell,
+      lastTo = targetCell,
+      vfxSeq = nextSeq,
+      lastHit = state.lastJuggernautHitVfx,
+      lastIllusionTrigger = state.lastIllusionTriggeredVfx,
+      winnerOverride = null,
+      skipCooldownTickFor = JuggernautSkill.ILLUSIONARY_BEAM,
+    )
+  }
+
+  private fun finishTurn(
+    state: MultiSnapshot,
+    board: List<List<Piece?>>,
+    meta: MutableMap<BoardCell, PieceMeta>,
+    lastFrom: BoardCell?,
+    lastTo: BoardCell?,
+    vfxSeq: Long,
+    lastHit: JuggernautHitVfxEvent?,
+    lastIllusionTrigger: IllusionTriggeredVfxEvent?,
+    winnerOverride: PieceColor?,
+    skipCooldownTickFor: JuggernautSkill? = null,
+  ): MultiSnapshot {
+    val justMoved = state.turn
+    val nextTurn = justMoved.opposite
+    val nextTurnCount = state.turnCount + 1
+    var nextSurvived = state.juggernautTurnsSurvived
+    var winner = winnerOverride
+
+    // Tick down Scourge fire tiles & Stun on end of Black's turn
+    val nextFire = state.scourgeFireTurns.toMutableMap()
+    val nextCds = state.juggernautSkillCooldowns.toMutableMap()
+
+    if (justMoved == PieceColor.BLACK) {
+      nextSurvived += 1
+      val expiredFires = mutableListOf<BoardCell>()
+      nextFire.keys.forEach { cell ->
+        val rem = (nextFire[cell] ?: 0) - 1
+        if (rem <= 0) expiredFires.add(cell) else nextFire[cell] = rem
+      }
+      expiredFires.forEach { nextFire.remove(it) }
+
+      JuggernautSkill.entries.forEach { skill ->
+        if (skill != skipCooldownTickFor) {
+          val cur = nextCds[skill] ?: 0
+          if (cur > 0) nextCds[skill] = cur - 1
+        }
+      }
+
+      if (winner == null && nextSurvived >= SURVIVAL_TARGET_TURNS) {
+        winner = PieceColor.BLACK
+      }
+    } else {
+      // Tick down White piece stun after White finishes a turn
+      val keys = meta.keys.toList()
+      for (cell in keys) {
+        val m = meta[cell] ?: continue
+        val occ = board.getOrNull(cell.row)?.getOrNull(cell.col)
+        if (occ?.color == PieceColor.WHITE && m.stunTurns > 0) {
+          meta[cell] = m.copy(stunTurns = m.stunTurns - 1)
+        }
+      }
+    }
+
+    // Also check if White has no pieces capable of hurting the Juggernaut left
+    if (winner == null) {
+      val whitePieces = board.flatten().count { it?.color == PieceColor.WHITE }
+      if (whitePieces == 0) {
+        winner = PieceColor.BLACK
+      }
+    }
+
+    return state.copy(
+      board = board,
+      cellMeta = meta.toMap(),
+      turn = if (winner != null) justMoved else nextTurn,
+      turnCount = nextTurnCount,
+      winner = winner,
+      lastMoveFrom = lastFrom,
+      lastMoveTo = lastTo,
+      juggernautTurnsSurvived = nextSurvived,
+      scourgeFireTurns = nextFire,
+      juggernautSkillCooldowns = nextCds,
+      lastJuggernautHitVfx = lastHit,
+      lastIllusionTriggeredVfx = lastIllusionTrigger,
+      vfxSeq = vfxSeq,
+    )
+  }
+}
