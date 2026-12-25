@@ -124,7 +124,13 @@ fun DrawScope.drawChessPiece(
       PieceType.ARCHER -> drawArcher(fill, stroke, detail, strokeStyle, detailStroke)
       PieceType.CHECKER_MAN -> drawCheckerMan(fill, stroke, detail, strokeStyle)
       PieceType.CHECKER_KING -> drawCheckerKing(fill, stroke, strokeStyle, detailStroke, alpha)
-      PieceType.JUGGERNAUT -> drawJuggernaut(strokeStyle, alpha)
+      PieceType.JUGGERNAUT -> {
+        val (wFill, wStroke, wDetail) = pieceColorsFor(PieceColor.WHITE)
+        val kf = (if (grayscale) wFill.toDesaturatedGray() else wFill).copy(alpha = alpha)
+        val ks = (if (grayscale) wStroke.toDesaturatedGray() else wStroke).copy(alpha = alpha)
+        val kd = (if (grayscale) wDetail.toDesaturatedGray() else wDetail).copy(alpha = alpha)
+        drawKing(kf, ks, kd, strokeStyle, detailStroke)
+      }
       PieceType.CUSTOM -> drawCustomFallback(fill, stroke, detail, strokeStyle, detailStroke, alpha)
     }
   }

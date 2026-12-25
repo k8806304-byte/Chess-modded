@@ -43,9 +43,13 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,8 +81,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.studio.AbilityAccentHue
 import com.example.studio.AbilityCondition
+import com.example.studio.AbilityTargetMode
 import com.example.studio.CustomAbility
 import com.example.studio.FrameEffectKind
+import com.example.studio.SkillDirection
 import com.example.studio.TimelineCategory
 import com.example.studio.TimelineClip
 import com.example.studio.TimelineEffectKind
@@ -142,6 +148,7 @@ internal fun paletteTemplatesForTool(tool: TopToolType): List<PaletteTemplate> =
         PaletteTemplate("skill_shield", "Shield", TimelineCategory.SKILL, skillKind = TimelineSkillKind.SHIELD, accentHue = AbilityAccentHue.EMERALD),
         PaletteTemplate("skill_pull", "Pull", TimelineCategory.SKILL, skillKind = TimelineSkillKind.PULL, accentHue = AbilityAccentHue.VIOLET),
         PaletteTemplate("skill_freeze", "Freeze", TimelineCategory.SKILL, skillKind = TimelineSkillKind.FREEZE, accentHue = AbilityAccentHue.CYAN),
+        PaletteTemplate("skill_stun", "Stun", TimelineCategory.SKILL, skillKind = TimelineSkillKind.STUN, accentHue = AbilityAccentHue.GOLD),
       )
 
     TopToolType.EFFECT ->
@@ -151,6 +158,7 @@ internal fun paletteTemplatesForTool(tool: TopToolType): List<PaletteTemplate> =
         PaletteTemplate("eff_grab", "Grab", TimelineCategory.EFFECT, effectKind = TimelineEffectKind.GRAB, accentHue = AbilityAccentHue.VIOLET),
         PaletteTemplate("eff_expand", "Expanding Circle", TimelineCategory.EFFECT, effectKind = TimelineEffectKind.EXPANDING_CIRCLE, accentHue = AbilityAccentHue.CYAN),
         PaletteTemplate("eff_encircle", "Encircle", TimelineCategory.EFFECT, effectKind = TimelineEffectKind.ENCIRCLE, accentHue = AbilityAccentHue.GOLD),
+        PaletteTemplate("eff_swirl", "Swirl", TimelineCategory.EFFECT, effectKind = TimelineEffectKind.SWIRL, accentHue = AbilityAccentHue.CYAN),
       )
 
     TopToolType.FRAME_EFFECT ->
@@ -413,6 +421,14 @@ internal fun AbilityConfigurePanel(
               }
             }
 
+            clip.category == TimelineCategory.SKILL && clip.skillKind == TimelineSkillKind.STUN -> {
+              TargetModeDirectionConfigSection(
+                clip = clip,
+                onUpdate = onUpdate,
+                tagPrefix = "config_stun",
+              )
+            }
+
             clip.category == TimelineCategory.EFFECT && clip.effectKind == TimelineEffectKind.BEAM -> {
               CompactNineColorRow(
                 selected = clip.accentHue,
@@ -631,6 +647,26 @@ internal fun AbilityConfigurePanel(
               }
             }
 
+            clip.category == TimelineCategory.EFFECT && clip.effectKind == TimelineEffectKind.SWIRL -> {
+              CompactNineColorRow(
+                label = "Main",
+                selected = clip.accentHue,
+                onSelect = { onUpdate(clip.copy(accentHue = it)) },
+                testTagPrefix = "inspector_swirl_main",
+              )
+              CompactNineColorRow(
+                label = "Side",
+                selected = clip.secondaryAccentHue,
+                onSelect = { onUpdate(clip.copy(secondaryAccentHue = it)) },
+                testTagPrefix = "inspector_swirl_side",
+              )
+              TargetModeDirectionConfigSection(
+                clip = clip,
+                onUpdate = onUpdate,
+                tagPrefix = "config_swirl",
+              )
+            }
+
             clip.category == TimelineCategory.FRAME_EFFECT && clip.frameKind == FrameEffectKind.IMPACT_FRAME -> {
               CompactNineColorRow(
                 selected = clip.accentHue,
@@ -649,16 +685,160 @@ internal fun AbilityConfigurePanel(
 }
 
 @Composable
+private fun TargetModeDirectionConfigSection(
+  clip: TimelineClip,
+  onUpdate: (TimelineClip) -> Unit,
+  tagPrefix: String,
+) {
+  // 3-way value changer: Near / Target / Random
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text("Mode", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+      AbilityTargetMode.entries.forEach { mode ->
+        PackedBoolChip(
+          label = mode.label,
+          selected = clip.targetMode == mode,
+          onClick = {
+            val clampedQty =
+              when (mode) {
+                AbilityTargetMode.TARGET -> clip.targetCount.coerceIn(1, 5)
+                AbilityTargetMode.RANDOM -> clip.targetCount.coerceIn(1, 10)
+                AbilityTargetMode.NEAR -> clip.targetCount.coerceIn(1, 10)
+              }
+            onUpdate(clip.copy(targetMode = mode, targetCount = clampedQty))
+          },
+          testTag = "${tagPrefix}_mode_${mode.name.lowercase()}",
+        )
+      }
+    }
+  }
+
+  when (clip.targetMode) {
+    AbilityTargetMode.NEAR -> {
+      // 4-way Direction value changer: Front / Back / Right / Left
+      val dirOrder = listOf(SkillDirection.FRONT, SkillDirection.BACK, SkillDirection.RIGHT, SkillDirection.LEFT)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Dir", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+          dirOrder.forEach { dir ->
+            PackedBoolChip(
+              label = dir.label,
+              selected = clip.direction == dir,
+              onClick = { onUpdate(clip.copy(direction = dir)) },
+              testTag = "${tagPrefix}_dir_${dir.name.lowercase()}",
+            )
+          }
+        }
+      }
+      // Ranger checkbox (selects directional line range)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          Checkbox(
+            checked = clip.isRanger,
+            onCheckedChange = { onUpdate(clip.copy(isRanger = it)) },
+            colors = CheckboxDefaults.colors(checkedColor = AmberGold, checkmarkColor = Color(0xFF1E1608)),
+            modifier = Modifier.size(28.dp).testTag("${tagPrefix}_ranger_checkbox"),
+          )
+          Text("Ranger", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+          text = "Range ${clip.rangeSteps.coerceIn(1, 10)}",
+          fontFamily = JetBrainsMonoFontFamily,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = AmberGold,
+        )
+      }
+      // Range slider (1..10) unlocked for Near / Ranger
+      Slider(
+        value = clip.rangeSteps.coerceIn(1, 10).toFloat(),
+        onValueChange = { onUpdate(clip.copy(rangeSteps = it.roundToInt().coerceIn(1, 10))) },
+        valueRange = 1f..10f,
+        steps = 8,
+        colors = SliderDefaults.colors(thumbColor = AmberGold, activeTrackColor = AmberGold),
+        modifier = Modifier.fillMaxWidth().height(26.dp).testTag("${tagPrefix}_range_slider"),
+      )
+    }
+
+    AbilityTargetMode.RANDOM -> {
+      val qty = clip.targetCount.coerceIn(1, 10)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Quantity", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = "$qty / 10",
+          fontFamily = JetBrainsMonoFontFamily,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = AmberGold,
+        )
+      }
+      Slider(
+        value = qty.toFloat(),
+        onValueChange = { onUpdate(clip.copy(targetCount = it.roundToInt().coerceIn(1, 10))) },
+        valueRange = 1f..10f,
+        steps = 8,
+        colors = SliderDefaults.colors(thumbColor = AmberGold, activeTrackColor = AmberGold),
+        modifier = Modifier.fillMaxWidth().height(26.dp).testTag("${tagPrefix}_random_qty_slider"),
+      )
+    }
+
+    AbilityTargetMode.TARGET -> {
+      val qty = clip.targetCount.coerceIn(1, 5)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Quantity", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = "$qty / 5",
+          fontFamily = JetBrainsMonoFontFamily,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = AmberGold,
+        )
+      }
+      Slider(
+        value = qty.toFloat(),
+        onValueChange = { onUpdate(clip.copy(targetCount = it.roundToInt().coerceIn(1, 5))) },
+        valueRange = 1f..5f,
+        steps = 3,
+        colors = SliderDefaults.colors(thumbColor = AmberGold, activeTrackColor = AmberGold),
+        modifier = Modifier.fillMaxWidth().height(26.dp).testTag("${tagPrefix}_target_qty_slider"),
+      )
+    }
+  }
+}
+
+@Composable
 private fun CompactNineColorRow(
   selected: AbilityAccentHue,
   onSelect: (AbilityAccentHue) -> Unit,
+  label: String = "Color",
+  testTagPrefix: String = "inspector_color",
 ) {
   Row(
     modifier = Modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text("Color", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
       AbilityAccentHue.entries.forEach { hue ->
         val active = hue == selected
@@ -674,7 +854,7 @@ private fun CompactNineColorRow(
                 shape = CircleShape,
               )
               .clickable { onSelect(hue) }
-              .testTag("inspector_color_${hue.name.lowercase()}"),
+              .testTag("${testTagPrefix}_${hue.name.lowercase()}"),
         )
       }
     }

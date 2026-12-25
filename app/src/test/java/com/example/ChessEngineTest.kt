@@ -177,13 +177,13 @@ class ChessEngineTest {
   }
 
   @Test
-  fun juggernautPhase1_unstableOrb_stunsWithin3Cells() {
+  fun juggernautPhase1_unstableOrb_stunsWithin2Cells_andTetherDisconnectsBeyondRange2() {
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
-    grid[2][3] = Piece(PieceColor.WHITE, PieceType.PAWN) // dist from (3,3) = 1
-    grid[6][6] = Piece(PieceColor.WHITE, PieceType.ROOK) // dist from (3,3) = 3 (edge of range)
-    grid[7][7] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // dist from (3,3) = 4 (outside range)
+    grid[2][3] = Piece(PieceColor.WHITE, PieceType.PAWN) // dist from (3,3) = 1 (inside range 2)
+    grid[5][5] = Piece(PieceColor.WHITE, PieceType.ROOK) // dist from (3,3) = 2 (edge of range 2)
+    grid[6][6] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // dist from (3,3) = 3 (OUTSIDE debuffed range 2)
     snap =
       snap.copy(
         board = grid.map { it.toList() },
@@ -192,19 +192,34 @@ class ChessEngineTest {
       )
 
     val afterOrb = com.example.chess.JuggernautEngine.executeUnstableOrb(snap, BoardCell(3, 3))!!
+    assertEquals(BoardCell(3, 3), afterOrb.activeOrbCell)
+    assertTrue(BoardCell(2, 3) in afterOrb.orbTetheredCells)
+    assertTrue(BoardCell(5, 5) in afterOrb.orbTetheredCells)
+    assertFalse(BoardCell(6, 6) in afterOrb.orbTetheredCells)
     assertTrue((afterOrb.cellMeta[BoardCell(2, 3)]?.stunTurns ?: 0) > 0)
-    assertTrue((afterOrb.cellMeta[BoardCell(6, 6)]?.stunTurns ?: 0) > 0)
-    assertEquals(0, afterOrb.cellMeta[BoardCell(7, 7)]?.stunTurns ?: 0)
+    assertTrue((afterOrb.cellMeta[BoardCell(5, 5)]?.stunTurns ?: 0) > 0)
+    assertEquals(0, afterOrb.cellMeta[BoardCell(6, 6)]?.stunTurns ?: 0)
     assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(2, 3)).isEmpty())
-    assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(7, 7)).isNotEmpty())
+    assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(6, 6)).isNotEmpty())
+
+    // Simulate tethered Rook no longer stunned and walking out beyond range 2 -> emits disconnect VFX!
+    val freedMeta = afterOrb.cellMeta.toMutableMap()
+    freedMeta[BoardCell(5, 5)] = freedMeta[BoardCell(5, 5)]!!.copy(stunTurns = 0)
+    val freedSnap = afterOrb.copy(cellMeta = freedMeta, turn = PieceColor.WHITE)
+    val escapeMove =
+      MultiplayerChessEngine.legalMovesFrom(freedSnap, BoardCell(5, 5)).first { it.to == BoardCell(5, 7) }
+    val afterEscape = MultiplayerChessEngine.applyMove(freedSnap, escapeMove)
+    assertFalse(BoardCell(5, 7) in afterEscape.orbTetheredCells)
+    assertNotNull(afterEscape.lastOrbDisconnectVfx)
   }
 
   @Test
-  fun juggernautPhase1_hellPath_chargesMax5Cells_leaves4TurnFire_andRecoilsPiece() {
+  fun juggernautPhase1_hellPath_chargesMax5Cells_crushesFinalBlocker_andLeaves4TurnFire() {
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[0][0] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
     grid[4][3] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    grid[5][5] = Piece(PieceColor.WHITE, PieceType.PAWN) // sits strictly at intended final cell (5,5)
     snap =
       snap.copy(
         board = grid.map { it.toList() },
@@ -212,9 +227,10 @@ class ChessEngineTest {
         turn = PieceColor.BLACK,
       )
 
-    val afterHell = com.example.chess.JuggernautEngine.executeHellPath(snap, BoardCell(7, 7))!!
-    // Charged max 5 cells diagonally: (0,0) -> (5,5)
+    // Targeting (5,5) crushes the blocking pawn strictly at intended final position
+    val afterHell = com.example.chess.JuggernautEngine.executeHellPath(snap, BoardCell(5, 5))!!
     assertEquals(PieceType.JUGGERNAUT, afterHell.board[5][5]?.type)
+    assertEquals(BoardCell(5, 5), afterHell.lastHellPathVfx?.crushedCell)
     assertNull(afterHell.board[0][0])
     assertTrue((afterHell.scourgeFireTurns[BoardCell(0, 0)] ?: 0) > 0)
     assertTrue((afterHell.scourgeFireTurns[BoardCell(3, 3)] ?: 0) > 0)
@@ -229,13 +245,19 @@ class ChessEngineTest {
   }
 
   @Test
-  fun juggernautPhase1_illusionaryBeam_creates1Illusion_andMovingItSkipsTurnAndVanishes() {
+  fun juggernautPhase1_illusionaryBeam_kills3to5AndCreates1to2Illusions() {
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[2][3] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    grid[2][4] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    grid[2][5] = Piece(PieceColor.WHITE, PieceType.PAWN)
     grid[4][3] = Piece(PieceColor.WHITE, PieceType.PAWN)
     grid[4][4] = Piece(PieceColor.WHITE, PieceType.ROOK)
     grid[4][5] = Piece(PieceColor.WHITE, PieceType.KNIGHT)
+    grid[6][3] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    grid[6][4] = Piece(PieceColor.WHITE, PieceType.BISHOP)
+    grid[6][5] = Piece(PieceColor.WHITE, PieceType.PAWN)
     snap =
       snap.copy(
         board = grid.map { it.toList() },
@@ -249,19 +271,58 @@ class ChessEngineTest {
         BoardCell(7, 4),
         kotlin.random.Random(42),
       )!!
-    val illusionCell = afterBeam.lastIllusionaryBeamVfx?.illusionCell
-    assertNotNull(illusionCell)
-    assertTrue(afterBeam.cellMeta[illusionCell]?.isIllusion == true)
-    assertEquals(1, afterBeam.cellMeta.values.count { it.isIllusion })
+    val event = afterBeam.lastIllusionaryBeamVfx!!
+    assertTrue(event.illusionCells.size in 1..2)
+    assertTrue(event.killedCells.size in 3..5)
+    assertTrue(event.illusionCells.all { afterBeam.cellMeta[it]?.isIllusion == true })
+    assertTrue(event.killedCells.all { afterBeam.board[it.row][it.col] == null })
     assertEquals(PieceColor.WHITE, afterBeam.turn)
 
-    // White moves the illusion -> it disappears & opponent skips turn (turn advances to Black)
-    val illMove = MultiplayerChessEngine.legalMovesFrom(afterBeam, illusionCell!!).first()
+    val illusionCell = event.illusionCells.first()
+    val illMove = MultiplayerChessEngine.legalMovesFrom(afterBeam, illusionCell).first()
     val afterIllMove = MultiplayerChessEngine.applyMove(afterBeam, illMove)
     assertNull(afterIllMove.board[illusionCell.row][illusionCell.col])
     assertNull(afterIllMove.board[illMove.to.row][illMove.to.col])
     assertEquals(PieceColor.BLACK, afterIllMove.turn)
     assertNotNull(afterIllMove.lastIllusionTriggeredVfx)
+  }
+
+  @Test
+  fun abilityBuilder_stunAndSwirl_resolveDirectionalRangerAndModes() {
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    val caster = BoardCell(6, 4)
+    grid[6][4] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    grid[3][4] = Piece(PieceColor.BLACK, PieceType.PAWN) // Front dist 3
+    grid[1][4] = Piece(PieceColor.BLACK, PieceType.ROOK) // Front dist 5
+    grid[6][2] = Piece(PieceColor.BLACK, PieceType.KNIGHT) // Left dist 2
+    val board = grid.map { it.toList() }
+
+    val rangerFrontStun =
+      TimelineClip(
+        category = TimelineCategory.SKILL,
+        skillKind = TimelineSkillKind.STUN,
+        targetMode = com.example.studio.AbilityTargetMode.NEAR,
+        direction = com.example.studio.SkillDirection.FRONT,
+        isRanger = true,
+        rangeSteps = 4,
+      )
+    val rangerPool =
+      AbilityTargetingRules.resolveDirectionalEnemyPool(rangerFrontStun, board, caster, PieceColor.WHITE)
+    assertEquals(setOf(BoardCell(3, 4)), rangerPool)
+
+    val swirlClip =
+      TimelineClip(
+        category = TimelineCategory.EFFECT,
+        effectKind = TimelineEffectKind.SWIRL,
+        targetMode = com.example.studio.AbilityTargetMode.RANDOM,
+        targetCount = 10,
+        accentHue = AbilityAccentHue.CYAN,
+        secondaryAccentHue = AbilityAccentHue.CRIMSON,
+      )
+    val ability = CustomAbility(name = "Dual Swirl", timelineClips = listOf(rangerFrontStun, swirlClip))
+    assertEquals(AbilityAccentHue.CYAN, ability.timelineClips[1].accentHue)
+    assertEquals(AbilityAccentHue.CRIMSON, ability.timelineClips[1].secondaryAccentHue)
+    assertEquals(10, ability.timelineClips[1].targetCount)
   }
 
   @Test

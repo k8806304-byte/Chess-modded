@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +44,7 @@ import com.example.chess.SnipeVfxEvent
 import com.example.chess.SplitBoardHazard
 import com.example.chess.SplitVfxEvent
 import com.example.chess.TrampleVfxEvent
+import com.example.studio.AbilityTargetMode
 import com.example.studio.FrameEffectKind
 import com.example.studio.TimelineCategory
 import com.example.studio.TimelineClip
@@ -775,6 +777,62 @@ fun DrawScope.drawTimelineClipVfx(
                   center = center,
                 )
               }
+            }
+          }
+
+          TimelineEffectKind.SWIRL -> {
+            val mainColor = if (impactWhiteActive) Color.White else accent
+            val sideColor = if (impactWhiteActive) Color.White else Color(clip.secondaryAccentHue.argb)
+            val fade = (1f - progress * 0.25f).coerceIn(0.25f, 1f)
+            val maxR = cellPx * (0.44f + clip.circleSize.coerceIn(1, 6) * 0.08f)
+            val swirlCenters =
+              when (clip.targetMode) {
+                AbilityTargetMode.NEAR -> if (clip.isRanger) baseTargets else listOf(liveOriginPt) + baseTargets.take(2)
+                AbilityTargetMode.TARGET -> baseTargets.take(clip.targetCount.coerceIn(1, 5))
+                AbilityTargetMode.RANDOM -> baseTargets.take(clip.targetCount.coerceIn(1, 10))
+              }
+            swirlCenters.forEach { center ->
+              // Soft dual-color base halo around the piece
+              drawCircle(
+                brush = Brush.radialGradient(
+                  listOf(mainColor.copy(alpha = 0.30f * fade), sideColor.copy(alpha = 0.18f * fade), Color.Transparent),
+                  center = center,
+                  radius = maxR * 1.18f,
+                ),
+                radius = maxR * 1.18f,
+                center = center,
+              )
+              // Two interleaved counter-phase spirals using Main color & Side color
+              for (arm in 0..3) {
+                val armColor = if (arm % 2 == 0) mainColor else sideColor
+                val baseAngle = arm * 90.0 + progress * 540.0
+                val spiral =
+                  Path().apply {
+                    for (k in 0..14) {
+                      val t = k / 14f
+                      val r = maxR * (0.18f + t * 0.85f)
+                      val rad = Math.toRadians(baseAngle + t * 210.0)
+                      val px = center.x + (cos(rad) * r).toFloat()
+                      val py = center.y + (sin(rad) * r).toFloat()
+                      if (k == 0) moveTo(px, py) else lineTo(px, py)
+                    }
+                  }
+                drawPath(
+                  path = spiral,
+                  color = armColor.copy(alpha = 0.92f * fade),
+                  style = Stroke(width = 4.6f, cap = StrokeCap.Round),
+                )
+                drawPath(
+                  path = spiral,
+                  color = Color.White.copy(alpha = 0.55f * fade),
+                  style = Stroke(width = 1.6f, cap = StrokeCap.Round),
+                )
+              }
+              drawCircle(
+                color = lerp(mainColor, sideColor, (sin(progress * 10f) * 0.5f + 0.5f)).copy(alpha = 0.85f * fade),
+                radius = cellPx * 0.12f,
+                center = center,
+              )
             }
           }
 

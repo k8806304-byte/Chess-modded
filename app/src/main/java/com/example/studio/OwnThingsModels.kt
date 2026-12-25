@@ -159,6 +159,19 @@ enum class TimelineCategory {
   FRAME_EFFECT,
 }
 
+enum class AbilityTargetMode(val label: String) {
+  NEAR("Near"),
+  TARGET("Target"),
+  RANDOM("Random"),
+}
+
+enum class SkillDirection(val label: String, val dr: Int, val dc: Int) {
+  FRONT("Front", -1, 0),
+  BACK("Back", 1, 0),
+  LEFT("Left", 0, -1),
+  RIGHT("Right", 0, 1),
+}
+
 enum class TimelineSkillKind(val label: String) {
   ELIMINATION("Elimination"),
   SWAP("Swap"),
@@ -167,6 +180,7 @@ enum class TimelineSkillKind(val label: String) {
   SHIELD("Shield"),
   PULL("Pull"),
   FREEZE("Freeze"),
+  STUN("Stun"),
   SPAWN("Spawn"),
   MORPH("Morph"),
   CLONE("Clone"),
@@ -193,6 +207,7 @@ enum class TimelineEffectKind(val label: String) {
   GRAB("Grab"),
   EXPANDING_CIRCLE("Expanding Circle"),
   ENCIRCLE("Encircle"),
+  SWIRL("Swirl"),
   AURA("Aura"),
   RAY("Ray"),
   SLASH("Slash"),
@@ -243,6 +258,10 @@ data class TimelineClip(
   val highContrast: Boolean = true,
   val spawnPieceType: PieceType = PieceType.PAWN,
   val customModelId: String? = null,
+  val targetMode: AbilityTargetMode = AbilityTargetMode.TARGET,
+  val direction: SkillDirection = SkillDirection.FRONT,
+  val isRanger: Boolean = false,
+  val secondaryAccentHue: AbilityAccentHue = AbilityAccentHue.VIOLET,
   val accentHue: AbilityAccentHue =
     when {
       frameKind == FrameEffectKind.IMPACT_FRAME -> AbilityAccentHue.BLACK
@@ -252,6 +271,7 @@ data class TimelineClip(
       effectKind == TimelineEffectKind.GRAB -> AbilityAccentHue.VIOLET
       effectKind == TimelineEffectKind.EXPANDING_CIRCLE -> AbilityAccentHue.CYAN
       effectKind == TimelineEffectKind.ENCIRCLE -> AbilityAccentHue.GOLD
+      effectKind == TimelineEffectKind.SWIRL -> AbilityAccentHue.CYAN
       effectKind == TimelineEffectKind.AURA -> AbilityAccentHue.EMERALD
       effectKind == TimelineEffectKind.RAY -> AbilityAccentHue.GOLD
       effectKind == TimelineEffectKind.SLASH -> AbilityAccentHue.CRIMSON
@@ -265,6 +285,7 @@ data class TimelineClip(
       skillKind == TimelineSkillKind.SHIELD -> AbilityAccentHue.EMERALD
       skillKind == TimelineSkillKind.PULL -> AbilityAccentHue.VIOLET
       skillKind == TimelineSkillKind.FREEZE -> AbilityAccentHue.CYAN
+      skillKind == TimelineSkillKind.STUN -> AbilityAccentHue.GOLD
       skillKind == TimelineSkillKind.SPAWN -> AbilityAccentHue.EMERALD
       skillKind == TimelineSkillKind.MORPH -> AbilityAccentHue.VIOLET
       skillKind == TimelineSkillKind.CLONE -> AbilityAccentHue.CYAN
@@ -690,6 +711,10 @@ object OwnThingsRepository {
                 put("highContrast", clip.highContrast)
                 put("spawnPieceType", clip.spawnPieceType.name)
                 clip.customModelId?.let { put("customModelId", it) }
+                put("targetMode", clip.targetMode.name)
+                put("direction", clip.direction.name)
+                put("isRanger", clip.isRanger)
+                put("secondaryAccentHue", clip.secondaryAccentHue.name)
                 put("accentHue", clip.accentHue.name)
               }
             )
@@ -736,10 +761,10 @@ object OwnThingsRepository {
             frameKind = fk,
             startMs = co.optInt("startMs", 0).coerceIn(0, 9_999_000),
             durationMs = co.optInt("durationMs", 300).coerceIn(10, 9_999_000),
-            targetCount = co.optInt("targetCount", 1).coerceIn(1, 6),
+            targetCount = co.optInt("targetCount", 1).coerceIn(1, 10),
             targetAlly = co.optBoolean("targetAlly", false),
             targetEmpty = co.optBoolean("targetEmpty", false),
-            rangeSteps = co.optInt("rangeSteps", 3).coerceIn(1, 7),
+            rangeSteps = co.optInt("rangeSteps", 3).coerceIn(1, 10),
             speed = co.optInt("speed", 50).coerceIn(10, 200),
             multiple = co.optInt("multiple", 1).coerceIn(1, 6),
             circleSize = co.optInt("circleSize", 3).coerceIn(1, 6),
@@ -758,6 +783,16 @@ object OwnThingsRepository {
                 runCatching { PieceType.valueOf(raw) }.getOrDefault(PieceType.PAWN)
               } ?: PieceType.PAWN,
             customModelId = co.optString("customModelId").takeIf { it.isNotEmpty() },
+            targetMode =
+              runCatching { AbilityTargetMode.valueOf(co.optString("targetMode")) }
+                .getOrDefault(AbilityTargetMode.TARGET),
+            direction =
+              runCatching { SkillDirection.valueOf(co.optString("direction")) }
+                .getOrDefault(SkillDirection.FRONT),
+            isRanger = co.optBoolean("isRanger", false),
+            secondaryAccentHue =
+              if (co.has("secondaryAccentHue")) decodeAccentHue(co.optString("secondaryAccentHue"))
+              else AbilityAccentHue.VIOLET,
             accentHue = decodeAccentHue(co.optString("accentHue")),
           )
         }
@@ -1045,6 +1080,10 @@ object AbilityTargetingRules {
         }
       }
 
+      TimelineSkillKind.STUN -> {
+        res.addAll(resolveDirectionalEnemyPool(skillClip, board, casterCell, casterColor))
+      }
+
       TimelineSkillKind.SPAWN,
       TimelineSkillKind.CLONE,
       TimelineSkillKind.BARRIER,
@@ -1205,6 +1244,12 @@ object AbilityTargetingRules {
         TimelineSkillKind.ELIMINATION,
         TimelineSkillKind.SPAWN,
         TimelineSkillKind.BARRIER -> primary.targetCount.coerceIn(1, 6)
+        TimelineSkillKind.STUN ->
+          when (primary.targetMode) {
+            AbilityTargetMode.TARGET -> primary.targetCount.coerceIn(1, 5)
+            AbilityTargetMode.RANDOM -> primary.targetCount.coerceIn(1, 10)
+            AbilityTargetMode.NEAR -> 1
+          }
         TimelineSkillKind.SHIELD,
         TimelineSkillKind.FREEZE,
         TimelineSkillKind.CLEANSE,
@@ -1230,6 +1275,55 @@ object AbilityTargetingRules {
         null -> ability.selectCount.coerceIn(1, 6)
       }
     return raw.coerceAtMost(validPoolSize.coerceAtLeast(1))
+  }
+
+  /**
+   * Computes eligible enemy cells for Stun / Swirl using the 3-way targetMode:
+   * - NEAR: directional ray if `isRanger` is true (length = rangeSteps 1..10), else Chebyshev radius 1..rangeSteps (1..10)
+   * - TARGET / RANDOM: all valid enemies on the board
+   */
+  fun resolveDirectionalEnemyPool(
+    clip: TimelineClip,
+    board: List<List<Piece?>>,
+    casterCell: BoardCell,
+    casterColor: PieceColor,
+  ): Set<BoardCell> {
+    val res = mutableSetOf<BoardCell>()
+    val maxRange = clip.rangeSteps.coerceIn(1, 10)
+    val dirFlip = if (casterColor == PieceColor.BLACK) -1 else 1
+    val dr = clip.direction.dr * dirFlip
+    val dc = clip.direction.dc * dirFlip
+
+    if (clip.targetMode == AbilityTargetMode.NEAR && clip.isRanger) {
+      for (step in 1..maxRange) {
+        val r = casterCell.row + dr * step
+        val c = casterCell.col + dc * step
+        if (r !in board.indices || c !in board[r].indices) break
+        val p = board[r][c] ?: continue
+        if (p.color != casterColor && p.type != PieceType.BARRICADE && p.type != PieceType.WALL && p.type != PieceType.GATE) {
+          res.add(BoardCell(r, c))
+        }
+      }
+      return res
+    }
+
+    for (r in board.indices) {
+      for (c in board[r].indices) {
+        val cell = BoardCell(r, c)
+        if (cell == casterCell) continue
+        val p = board[r][c] ?: continue
+        if (p.color == casterColor || p.type == PieceType.BARRICADE || p.type == PieceType.WALL || p.type == PieceType.GATE) continue
+        if (clip.targetMode == AbilityTargetMode.NEAR) {
+          val dist = maxOf(abs(r - casterCell.row), abs(c - casterCell.col))
+          if (dist in 1..maxRange) {
+            res.add(cell)
+          }
+        } else {
+          res.add(cell)
+        }
+      }
+    }
+    return res
   }
 
   fun manualTargetPool(

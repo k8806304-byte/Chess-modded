@@ -469,12 +469,12 @@ fun ChessBoard(
                             Brush.radialGradient(
                               colors =
                                 listOf(
-                                  Color(0xFFFACC15).copy(alpha = 0.65f),
-                                  Color(0xFFEA580C).copy(alpha = 0.55f),
-                                  Color(0xFF991B1B).copy(alpha = 0.45f),
+                                  Color(0xFFEA580C).copy(alpha = 0.72f),
+                                  Color(0xFF991B1B).copy(alpha = 0.80f),
+                                  Color(0xFF450A0A).copy(alpha = 0.88f),
                                 )
                             )
-                          ).border(width = 1.4.dp, color = Color(0xFFFB923C))
+                          ).border(width = 1.8.dp, color = Color(0xFFFACC15))
                         } else Modifier
                       )
                       .then(

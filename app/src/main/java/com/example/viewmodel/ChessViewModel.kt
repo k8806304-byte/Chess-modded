@@ -1494,13 +1494,7 @@ class ChessViewModel : ViewModel() {
         }
       }
       JuggernautSkill.HELL_PATH -> {
-        for (dr in -1..1) {
-          for (dc in -1..1) {
-            if (dr == 0 && dc == 0) continue
-            val probe = BoardCell(bossCell.row + dr * 5, bossCell.col + dc * 5)
-            validCells.addAll(JuggernautEngine.hellPathCells(snap, bossCell, probe))
-          }
-        }
+        validCells.addAll(JuggernautEngine.hellPathSelectableCells(snap, bossCell))
         if (validCells.isEmpty()) return
       }
       JuggernautSkill.ILLUSIONARY_BEAM -> {
@@ -2067,7 +2061,7 @@ class ChessViewModel : ViewModel() {
         codingMovementDraftCode = if (mode == CodingFocusMode.MOVEMENT) adaptation.code else state.codingMovementDraftCode,
         codingDraftCode = adaptation.code,
         codingTargetType = adaptation.targetType,
-        studioTab = StudioTab.CODING,
+        studioTab = StudioTab.ABILITY_BUILDER,
       )
     }
   }

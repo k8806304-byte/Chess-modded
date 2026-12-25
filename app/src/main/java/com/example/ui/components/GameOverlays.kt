@@ -547,7 +547,7 @@ private fun SettingsMenuContent(
                   containerColor = AmberGold,
                   contentColor = Color(0xFF1E1608),
                 ),
-              modifier = Modifier.weight(1f).testTag("settings_own_things_button"),
+              modifier = Modifier.fillMaxWidth().testTag("settings_own_things_button"),
             ) {
               Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
@@ -556,23 +556,6 @@ private fun SettingsMenuContent(
               )
               Spacer(Modifier.width(5.dp))
               Text("Own Things", maxLines = 1, fontSize = 12.sp)
-            }
-            Button(
-              onClick = onOpenCoding,
-              colors =
-                ButtonDefaults.buttonColors(
-                  containerColor = Color(0xFF0EA5E9),
-                  contentColor = Color(0xFF041421),
-                ),
-              modifier = Modifier.weight(1f).testTag("settings_coding_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Code,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(Modifier.width(5.dp))
-              Text("Coding", maxLines = 1, fontSize = 12.sp)
             }
           }
         }

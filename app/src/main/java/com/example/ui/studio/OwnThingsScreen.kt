@@ -71,7 +71,7 @@ private fun miniDrawerLabel(tab: StudioTab): String =
     StudioTab.BUILD_PIECE -> "Models"
     StudioTab.MY_MODELS -> "My Own Models"
     StudioTab.ABILITY_BUILDER -> "Abilities Builder"
-    StudioTab.CODING -> "Coding"
+    else -> "Abilities Builder"
   }
 
 @Composable
@@ -115,11 +115,10 @@ fun OwnThingsScreen(
 
   val menuOrder =
     listOf(
-      StudioTab.CODING,
+      StudioTab.ABILITY_BUILDER,
       StudioTab.OWNED_ABILITIES,
       StudioTab.BUILD_PIECE,
       StudioTab.MY_MODELS,
-      StudioTab.ABILITY_BUILDER,
     )
 
   Scaffold(
@@ -231,18 +230,11 @@ fun OwnThingsScreen(
               onGoToBuilder = { onSelectTab(StudioTab.ABILITY_BUILDER) },
             )
 
-          StudioTab.CODING ->
-            CodingStudioPanel(
-              draftCode = codingDraftCode,
-              focusMode = codingFocusMode,
-              targetType = codingTargetType,
-              universalAdaptations = universalAdaptations,
-              onSelectFocusMode = onSelectCodingFocusMode,
-              onUpdateCode = onUpdateCodingDraft,
-              onSaveAdaptation = onSaveUniversalAdaptation,
-              onToggleAdaptation = onToggleUniversalAdaptation,
-              onDeleteAdaptation = onDeleteUniversalAdaptation,
-              onLoadAdaptation = onLoadUniversalAdaptation,
+          else ->
+            AbilityBuilderPanel(
+              draftAbility = draftAbility,
+              onUpdateDraft = onUpdateAbilityDraft,
+              onSaveAbility = onSaveAbility,
             )
         }
 
@@ -292,13 +284,12 @@ fun OwnThingsScreen(
                     StudioTab.MY_MODELS -> Icons.Rounded.ViewInAr
                     StudioTab.ABILITY_BUILDER -> Icons.Rounded.Bolt
                     StudioTab.OWNED_ABILITIES -> Icons.Rounded.AutoAwesome
-                    StudioTab.CODING -> Icons.Rounded.Code
+                    else -> Icons.Rounded.Bolt
                   }
                 val countText =
                   when (tab) {
                     StudioTab.MY_MODELS -> if (models.isNotEmpty()) "${models.size}" else null
                     StudioTab.OWNED_ABILITIES -> if (ownedAbilities.isNotEmpty()) "${ownedAbilities.size}" else null
-                    StudioTab.CODING -> if (universalAdaptations.isNotEmpty()) "${universalAdaptations.size}" else null
                     else -> null
                   }
                 Surface(

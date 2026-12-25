@@ -434,7 +434,8 @@ fun CodingStudioPanel(
         }
       }
 
-      TimelineSkillKind.FREEZE -> {
+      TimelineSkillKind.FREEZE,
+      TimelineSkillKind.STUN -> {
         val pool = AbilityTargetingRules.targetPoolForSkill(clip, mut, nextCaster, PieceColor.WHITE)
         val targets = if (isRand) pool.shuffled().take(clip.targetCount) else picked.filter { it in pool }.ifEmpty { pool.take(1) }
         nextFrozen.addAll(targets)

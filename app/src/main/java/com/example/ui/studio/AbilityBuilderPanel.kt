@@ -79,6 +79,7 @@ import com.example.chess.Piece
 import com.example.chess.PieceColor
 import com.example.chess.PieceType
 import com.example.studio.AbilityCondition
+import com.example.studio.AbilityTargetMode
 import com.example.studio.AbilityTargetingRules
 import com.example.studio.CustomAbility
 import com.example.studio.TimelineCategory
@@ -187,6 +188,7 @@ fun AbilityBuilderPanel(
 
   var wardedCells by remember { mutableStateOf(setOf<BoardCell>()) }
   var frozenCells by remember { mutableStateOf(setOf<BoardCell>()) }
+  var stunnedCells by remember { mutableStateOf(setOf<BoardCell>()) }
 
   val haptic = LocalHapticFeedback.current
   val scope = rememberCoroutineScope()
@@ -195,12 +197,14 @@ fun AbilityBuilderPanel(
   val latestDraft by rememberUpdatedState(draftAbility)
   val latestWards by rememberUpdatedState(wardedCells)
   val latestFrozen by rememberUpdatedState(frozenCells)
+  val latestStunned by rememberUpdatedState(stunnedCells)
 
   fun applySkillClipStep(clip: TimelineClip, pickedTargets: List<BoardCell>, isRand: Boolean) {
     val mut = latestGrid.map { it.toMutableList() }.toMutableList()
     var nextPawn = latestPawn
     val nextWards = latestWards.toMutableSet()
     val nextFrozen = latestFrozen.toMutableSet()
+    val nextStunned = latestStunned.toMutableSet()
     val sk = clip.skillKind ?: return
 
     when (sk) {
@@ -399,6 +403,33 @@ fun AbilityBuilderPanel(
         nextFrozen.addAll(targets)
       }
 
+      TimelineSkillKind.STUN -> {
+        val pool = AbilityTargetingRules.resolveDirectionalEnemyPool(clip, mut, nextPawn, PieceColor.WHITE)
+        val targets =
+          when (clip.targetMode) {
+            AbilityTargetMode.NEAR -> {
+              if (clip.isRanger) {
+                pool.toList()
+              } else {
+                pool.sortedBy { abs(it.row - nextPawn.row) + abs(it.col - nextPawn.col) }.take(1)
+              }
+            }
+            AbilityTargetMode.RANDOM -> {
+              pool.shuffled().take(clip.targetCount.coerceIn(1, 10))
+            }
+            AbilityTargetMode.TARGET -> {
+              val qty = clip.targetCount.coerceIn(1, 5)
+              val direct = pickedTargets.filter { it in pool }.take(qty)
+              if (direct.isNotEmpty()) direct
+              else {
+                val anchor = pickedTargets.lastOrNull() ?: nextPawn
+                pool.sortedBy { abs(it.row - anchor.row) + abs(it.col - anchor.col) }.take(qty)
+              }
+            }
+          }
+        nextStunned.addAll(targets)
+      }
+
       else -> Unit
     }
 
@@ -406,6 +437,7 @@ fun AbilityBuilderPanel(
     pawnCell = nextPawn
     wardedCells = nextWards.toSet()
     frozenCells = nextFrozen.toSet()
+    stunnedCells = nextStunned.toSet()
   }
 
   // Timeline playback initiates each Skill clip sequentially at its exact startMs after selection!
@@ -453,6 +485,7 @@ fun AbilityBuilderPanel(
     chosenTargets = emptyList()
     wardedCells = emptySet()
     frozenCells = emptySet()
+    stunnedCells = emptySet()
     activePlayback = null
     isPlaying = false
     playheadMs = 0
@@ -826,6 +859,19 @@ fun AbilityBuilderPanel(
                     )
                     drawRect(
                       color = Color(0xFF7DD3FC).copy(alpha = 0.90f),
+                      topLeft = topLeft,
+                      size = Size(cellPx, cellPx),
+                      style = Stroke(width = 2.8f),
+                    )
+                  }
+                  if (cell in stunnedCells) {
+                    drawRect(
+                      color = Color(0xFFFACC15).copy(alpha = 0.26f),
+                      topLeft = topLeft,
+                      size = Size(cellPx, cellPx),
+                    )
+                    drawRect(
+                      color = Color(0xFF38BDF8).copy(alpha = 0.95f),
                       topLeft = topLeft,
                       size = Size(cellPx, cellPx),
                       style = Stroke(width = 2.8f),

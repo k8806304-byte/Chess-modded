@@ -1,6 +1,7 @@
 package com.example.chess
 
 import com.example.studio.AbilityCondition
+import com.example.studio.AbilityTargetMode
 import com.example.studio.AbilityTargetingRules
 import com.example.studio.CustomAbility
 import com.example.studio.CustomMovementProfile
@@ -161,7 +162,10 @@ data class MultiSnapshot(
   val juggernautTurnsSurvived: Int = 0,
   val scourgeFireTurns: Map<BoardCell, Int> = emptyMap(),
   val juggernautSkillCooldowns: Map<JuggernautSkill, Int> = emptyMap(),
+  val activeOrbCell: BoardCell? = null,
+  val orbTetheredCells: Set<BoardCell> = emptySet(),
   val lastUnstableOrbVfx: UnstableOrbVfxEvent? = null,
+  val lastOrbDisconnectVfx: OrbDisconnectVfxEvent? = null,
   val lastHellPathVfx: HellPathVfxEvent? = null,
   val lastIllusionaryBeamVfx: IllusionaryBeamVfxEvent? = null,
   val lastJuggernautHitVfx: JuggernautHitVfxEvent? = null,
@@ -2237,6 +2241,32 @@ object MultiplayerChessEngine {
           targets.forEach { t ->
             val cur = meta[t] ?: PieceMeta()
             meta[t] = cur.copy(frozenTurns = maxOf(cur.frozenTurns, turns))
+            actualVfxHits.add(t)
+          }
+        }
+
+        TimelineSkillKind.STUN -> {
+          val pool = AbilityTargetingRules.resolveDirectionalEnemyPool(clip, grid.map { it.toList() }, curCasterCell, state.turn)
+          val targets =
+            when (clip.targetMode) {
+              AbilityTargetMode.NEAR -> {
+                if (clip.isRanger) pool.toList()
+                else pool.sortedBy { kotlin.math.abs(it.row - curCasterCell.row) + kotlin.math.abs(it.col - curCasterCell.col) }.take(1)
+              }
+              AbilityTargetMode.RANDOM -> pool.shuffled(random).take(clip.targetCount.coerceIn(1, 10))
+              AbilityTargetMode.TARGET -> {
+                val qty = clip.targetCount.coerceIn(1, 5)
+                val direct = resolvedHits.filter { it in pool }.take(qty)
+                if (direct.isNotEmpty()) direct
+                else {
+                  val anchor = resolvedHits.lastOrNull() ?: curCasterCell
+                  pool.sortedBy { kotlin.math.abs(it.row - anchor.row) + kotlin.math.abs(it.col - anchor.col) }.take(qty)
+                }
+              }
+            }
+          targets.forEach { t ->
+            val cur = meta[t] ?: PieceMeta()
+            meta[t] = cur.copy(stunTurns = maxOf(cur.stunTurns, JuggernautEngine.STUN_DURATION_TURNS))
             actualVfxHits.add(t)
           }
         }

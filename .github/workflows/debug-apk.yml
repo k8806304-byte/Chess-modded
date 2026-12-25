@@ -214,7 +214,6 @@ jobs:
           Automatic Debug APK build from \`${GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`).
 
           - **Direct Install APK:** [app-debug.apk](${DOWNLOAD_URL})
-          - **Application ID:** \`${{ steps.apk.outputs.app_id }}\`
           - **Version:** \`${{ steps.apk.outputs.version_name }}\` (code \`${{ steps.apk.outputs.version_code }}\`)
           - **Size:** ${{ steps.apk.outputs.size_mb }}
           - **SHA-256:** \`${{ steps.apk.outputs.sha256 }}\`
@@ -245,7 +244,6 @@ jobs:
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
-            echo "| Application ID | \`${{ steps.apk.outputs.app_id }}\` |"
             echo "| Version | \`${{ steps.apk.outputs.version_name }}\` (code \`${{ steps.apk.outputs.version_code }}\`) |"
             echo "| APK Size | ${{ steps.apk.outputs.size_mb }} |"
             echo "| SHA-256 | \`${{ steps.apk.outputs.sha256 }}\` |"
