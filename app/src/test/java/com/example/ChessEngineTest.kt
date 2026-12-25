@@ -191,26 +191,41 @@ class ChessEngineTest {
         turn = PieceColor.BLACK,
       )
 
-    val afterOrb = com.example.chess.JuggernautEngine.executeUnstableOrb(snap, BoardCell(3, 3))!!
+    val afterOrb =
+      com.example.chess.JuggernautEngine.executeUnstableOrb(snap, BoardCell(3, 3), kotlin.random.Random(7))!!
     assertEquals(BoardCell(3, 3), afterOrb.activeOrbCell)
     assertTrue(BoardCell(2, 3) in afterOrb.orbTetheredCells)
     assertTrue(BoardCell(5, 5) in afterOrb.orbTetheredCells)
     assertFalse(BoardCell(6, 6) in afterOrb.orbTetheredCells)
-    assertTrue((afterOrb.cellMeta[BoardCell(2, 3)]?.stunTurns ?: 0) > 0)
-    assertTrue((afterOrb.cellMeta[BoardCell(5, 5)]?.stunTurns ?: 0) > 0)
+    val stunA = afterOrb.cellMeta[BoardCell(2, 3)]?.stunTurns ?: 0
+    val stunB = afterOrb.cellMeta[BoardCell(5, 5)]?.stunTurns ?: 0
+    assertTrue(stunA in 2..6)
+    assertTrue(stunB in 2..6)
     assertEquals(0, afterOrb.cellMeta[BoardCell(6, 6)]?.stunTurns ?: 0)
     assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(2, 3)).isEmpty())
     assertTrue(MultiplayerChessEngine.legalMovesFrom(afterOrb, BoardCell(6, 6)).isNotEmpty())
 
-    // Simulate tethered Rook no longer stunned and walking out beyond range 2 -> emits disconnect VFX!
-    val freedMeta = afterOrb.cellMeta.toMutableMap()
-    freedMeta[BoardCell(5, 5)] = freedMeta[BoardCell(5, 5)]!!.copy(stunTurns = 0)
-    val freedSnap = afterOrb.copy(cellMeta = freedMeta, turn = PieceColor.WHITE)
+    // Simulate Rook finishing stun while Pawn is STILL tethered -> Orb stays alive at (3,3)!
+    val partialMeta = afterOrb.cellMeta.toMutableMap()
+    partialMeta[BoardCell(5, 5)] = partialMeta[BoardCell(5, 5)]!!.copy(stunTurns = 0)
+    val partialSnap = afterOrb.copy(cellMeta = partialMeta, turn = PieceColor.WHITE)
     val escapeMove =
-      MultiplayerChessEngine.legalMovesFrom(freedSnap, BoardCell(5, 5)).first { it.to == BoardCell(5, 7) }
-    val afterEscape = MultiplayerChessEngine.applyMove(freedSnap, escapeMove)
+      MultiplayerChessEngine.legalMovesFrom(partialSnap, BoardCell(5, 5)).first { it.to == BoardCell(5, 7) }
+    val afterEscape = MultiplayerChessEngine.applyMove(partialSnap, escapeMove)
     assertFalse(BoardCell(5, 7) in afterEscape.orbTetheredCells)
+    assertTrue(BoardCell(2, 3) in afterEscape.orbTetheredCells)
+    assertEquals(BoardCell(3, 3), afterEscape.activeOrbCell)
     assertNotNull(afterEscape.lastOrbDisconnectVfx)
+
+    // Once ALL tendrils expire, the Orb disappears!
+    val finalMeta = afterEscape.cellMeta.toMutableMap()
+    finalMeta[BoardCell(2, 3)] = finalMeta[BoardCell(2, 3)]!!.copy(stunTurns = 1)
+    val oneTurnLeft = afterEscape.copy(cellMeta = finalMeta, turn = PieceColor.WHITE)
+    val harmlessMove =
+      MultiplayerChessEngine.legalMovesFrom(oneTurnLeft, BoardCell(6, 6)).first()
+    val afterAllDone = MultiplayerChessEngine.applyMove(oneTurnLeft, harmlessMove)
+    assertTrue(afterAllDone.orbTetheredCells.isEmpty())
+    assertNull(afterAllDone.activeOrbCell)
   }
 
   @Test

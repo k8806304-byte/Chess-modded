@@ -16,7 +16,7 @@ enum class JuggernautSkill(
     label = "Unstable Orb",
     shortLabel = "Orb",
     cooldown = 2,
-    desc = "Propelled orb zaps & tethers enemies within 2 cells (Stunned)",
+    desc = "Persistent orb zaps enemies (random 2–6 stun) until all snap",
   ),
   HELL_PATH(
     label = "Hell Path",
@@ -37,6 +37,7 @@ data class UnstableOrbVfxEvent(
   val orbCell: BoardCell,
   val zappedCells: List<BoardCell>,
   val fromCell: BoardCell = orbCell,
+  val stunTurnsByCell: Map<BoardCell, Int> = emptyMap(),
 )
 
 data class OrbDisconnectVfxEvent(
@@ -77,6 +78,8 @@ object JuggernautEngine {
   const val BOARD_SIZE = 8
   const val BOSS_MAX_HP = 5
   const val ORB_ZAP_RANGE = 2
+  const val ORB_STUN_MIN_TURNS = 2
+  const val ORB_STUN_MAX_TURNS = 6
   const val HELL_PATH_MAX_STEPS = 5
   const val SCOURGE_FIRE_DURATION = 4
   const val STUN_DURATION_TURNS = 2
@@ -427,14 +430,19 @@ object JuggernautEngine {
     )
   }
 
-  /** Skill 1: Unstable Orb — propelled energized ball zaps & tethers all enemies within 2-cell range (Stunned). */
-  fun executeUnstableOrb(state: MultiSnapshot, orbCell: BoardCell): MultiSnapshot? {
+  /** Skill 1: Unstable Orb — stays at [orbCell], zapping enemies within 2 cells for randomized 2–6 stun turns until all tendrils finish. */
+  fun executeUnstableOrb(
+    state: MultiSnapshot,
+    orbCell: BoardCell,
+    rng: Random = Random.Default,
+  ): MultiSnapshot? {
     if (!canUseSkill(state, JuggernautSkill.UNSTABLE_ORB)) return null
     if (!inBounds(orbCell.row, orbCell.col)) return null
 
     val bossCell = findBossCell(state.board) ?: orbCell
     val meta = state.cellMeta.toMutableMap()
     val zapped = mutableListOf<BoardCell>()
+    val stunMap = mutableMapOf<BoardCell, Int>()
     for (r in 0 until BOARD_SIZE) {
       for (c in 0 until BOARD_SIZE) {
         val occ = state.board[r][c] ?: continue
@@ -443,8 +451,10 @@ object JuggernautEngine {
           if (dist <= ORB_ZAP_RANGE) {
             val targetCell = BoardCell(r, c)
             val prev = meta[targetCell] ?: PieceMeta()
-            meta[targetCell] = prev.copy(stunTurns = STUN_DURATION_TURNS)
+            val stunLevel = rng.nextInt(ORB_STUN_MIN_TURNS, ORB_STUN_MAX_TURNS + 1)
+            meta[targetCell] = prev.copy(stunTurns = stunLevel)
             zapped.add(targetCell)
+            stunMap[targetCell] = stunLevel
           }
         }
       }
@@ -459,7 +469,7 @@ object JuggernautEngine {
         juggernautSkillCooldowns = nextCds,
         activeOrbCell = orbCell,
         orbTetheredCells = zapped.toSet(),
-        lastUnstableOrbVfx = UnstableOrbVfxEvent(nextSeq, orbCell, zapped, fromCell = bossCell),
+        lastUnstableOrbVfx = UnstableOrbVfxEvent(nextSeq, orbCell, zapped, fromCell = bossCell, stunTurnsByCell = stunMap),
       ),
       board = state.board,
       meta = meta,
@@ -789,12 +799,22 @@ object JuggernautEngine {
       }
     }
 
-    // Prune any tethered cells that no longer hold a stunned enemy piece
+    // Prune any tethered cells that no longer hold a stunned enemy piece and snap each completed tendril.
+    // The Orb remains at activeOrbCell until ALL tendrils are done!
+    var nextVfxSeq = vfxSeq
+    var nextOrbDisconnect = state.lastOrbDisconnectVfx
     if (nextActiveOrb != null) {
-      nextTethers.removeAll { cell ->
-        val occ = board.getOrNull(cell.row)?.getOrNull(cell.col)
-        val m = meta[cell]
-        occ == null || occ.color == PieceColor.BLACK || (m?.stunTurns ?: 0) <= 0
+      val finished =
+        nextTethers.filter { cell ->
+          val occ = board.getOrNull(cell.row)?.getOrNull(cell.col)
+          val m = meta[cell]
+          occ == null || occ.color == PieceColor.BLACK || (m?.stunTurns ?: 0) <= 0
+        }
+      if (finished.isNotEmpty()) {
+        nextTethers.removeAll(finished.toSet())
+        val lastFinished = finished.last()
+        nextVfxSeq += 1L
+        nextOrbDisconnect = OrbDisconnectVfxEvent(nextVfxSeq, nextActiveOrb, lastFinished, lastFinished)
       }
       if (nextTethers.isEmpty() && skipCooldownTickFor != JuggernautSkill.UNSTABLE_ORB) {
         nextActiveOrb = null
@@ -822,9 +842,10 @@ object JuggernautEngine {
       juggernautSkillCooldowns = nextCds,
       activeOrbCell = nextActiveOrb,
       orbTetheredCells = nextTethers,
+      lastOrbDisconnectVfx = nextOrbDisconnect,
       lastJuggernautHitVfx = lastHit,
       lastIllusionTriggeredVfx = lastIllusionTrigger,
-      vfxSeq = vfxSeq,
+      vfxSeq = nextVfxSeq,
     )
   }
 }

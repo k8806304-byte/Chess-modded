@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -435,10 +436,6 @@ fun ChessBoard(
                 val scourgeFireTurns =
                   if (snapshot.gameMode == GameMode.JUGGERNAUT) snapshot.scourgeFireTurns[cell] ?: 0 else 0
                 val isScourgeFire = scourgeFireTurns > 0
-                val isIllusionVisible =
-                  snapshot.gameMode == GameMode.JUGGERNAUT &&
-                    meta?.isIllusion == true &&
-                    snapshot.turn == PieceColor.BLACK
                 val isDragOrigin = dragStartCell == cell
                 val isTargetCandidate = pendingTargeting?.candidateCells?.contains(cell) == true
                 val isTargetChosen = pendingTargeting?.chosenCells?.contains(cell) == true
@@ -481,18 +478,6 @@ fun ChessBoard(
                         if (isStunnedCell) {
                           Modifier.background(Color(0xFFFACC15).copy(alpha = 0.22f))
                             .border(width = 1.8.dp, color = Color(0xFF38BDF8))
-                        } else Modifier
-                      )
-                      .then(
-                        if (isIllusionVisible) {
-                          Modifier.border(
-                            width = 2.dp,
-                            brush =
-                              Brush.linearGradient(
-                                colors = listOf(Color(0xFF22D3EE), Color(0xFFE879F9), Color(0xFFFACC15))
-                              ),
-                            shape = androidx.compose.ui.graphics.RectangleShape,
-                          )
                         } else Modifier
                       )
                       .then(
@@ -644,23 +629,53 @@ fun ChessBoard(
 
                   if (piece?.type == PieceType.JUGGERNAUT) {
                     val bossHp = (meta?.hp ?: JuggernautEngine.BOSS_MAX_HP).coerceIn(0, JuggernautEngine.BOSS_MAX_HP)
-                    Row(
-                      modifier =
-                        Modifier.align(Alignment.TopCenter)
-                          .padding(top = 1.5.dp, start = 2.dp, end = 2.dp)
-                          .background(Color(0xCC0F172A), RoundedCornerShape(4.dp))
-                          .padding(horizontal = 2.dp, vertical = 1.5.dp),
-                      horizontalArrangement = Arrangement.spacedBy(1.5.dp),
-                    ) {
-                      for (pip in 1..JuggernautEngine.BOSS_MAX_HP) {
-                        Box(
-                          modifier =
-                            Modifier.size(width = (squareSideDp * 0.12f).coerceIn(3.dp, 6.dp), height = 3.5.dp)
-                              .background(
-                                if (pip <= bossHp) Color(0xFFEF4444) else Color(0xFF334155),
-                                RoundedCornerShape(1.dp),
-                              )
+                    Canvas(modifier = Modifier.fillMaxSize(0.96f)) {
+                      val strokeW = (size.minDimension * 0.085f).coerceIn(2.6f, 5.2f)
+                      val pad = strokeW * 0.6f
+                      val arcSize = androidx.compose.ui.geometry.Size(size.width - pad * 2f, size.height - pad * 2f)
+                      val topLeft = Offset(pad, pad)
+                      val totalSegments = JuggernautEngine.BOSS_MAX_HP
+                      val gapDeg = 14f
+                      val sweepDeg = (360f / totalSegments) - gapDeg
+                      for (i in 0 until totalSegments) {
+                        val startDeg = -90f + i * (360f / totalSegments) + gapDeg * 0.5f
+                        val isActive = i < bossHp
+                        // Subtle dark ring backing
+                        drawArc(
+                          color = Color(0xAA0F172A),
+                          startAngle = startDeg,
+                          sweepAngle = sweepDeg,
+                          useCenter = false,
+                          topLeft = topLeft,
+                          size = arcSize,
+                          style = Stroke(width = strokeW + 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
                         )
+                        // Active segmented partial HP arc (glowing crimson/amber) vs depleted slate
+                        drawArc(
+                          color =
+                            if (isActive) {
+                              if (bossHp <= 2) Color(0xFFFF1744) else Color(0xFFEF4444)
+                            } else {
+                              Color(0xFF475569).copy(alpha = 0.55f)
+                            },
+                          startAngle = startDeg,
+                          sweepAngle = sweepDeg,
+                          useCenter = false,
+                          topLeft = topLeft,
+                          size = arcSize,
+                          style = Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                        )
+                        if (isActive) {
+                          drawArc(
+                            color = Color(0xFFFECACA).copy(alpha = 0.72f),
+                            startAngle = startDeg + 4f,
+                            sweepAngle = (sweepDeg - 8f).coerceAtLeast(4f),
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokeW * 0.34f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                          )
+                        }
                       }
                     }
                   }
