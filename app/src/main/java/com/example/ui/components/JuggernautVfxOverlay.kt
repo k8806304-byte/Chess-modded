@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,8 +29,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
 import com.example.chess.BoardCell
-import com.example.chess.HellPathVfxEvent
+import com.example.chess.DamnedVfxEvent
+import com.example.chess.EaterVfxEvent
+import com.example.chess.EffortTickVfxEvent
 import com.example.chess.IllusionTriggeredVfxEvent
 import com.example.chess.IllusionaryBeamVfxEvent
 import com.example.chess.JuggernautEngine
@@ -42,48 +51,63 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 /**
- * Full-board violent VFX overlay for Juggernaut Boss mode:
- * - Unstable Orb: electromagnetic 5x5 containment perimeter, crackling plasma core, corona bolts & forked lightning tendrils
- *   whose thickness and color encode each enemy's randomized 2–6 stun level, plus retracting snap bursts on disconnect
- * - Hell Path: charging afterimage silhouettes, irregular rough fractured magma chasm, branching volcanic cracks,
- *   crushed-blocker eruption + seismic shockwave shove bolts, Scourge fire recoil bursts, and asymmetric fire tiles
- * - Illusionary Beam: rotating prismatic muzzle sigil, ultra-fast annihilation Rainbow 3x3 corridor with traveling shock rings,
- *   diamond prism-shatter bursts on killed enemies, and a strictly temporary rainbow outline hint on new illusions
- * - Boss Hit impact burst & Illusion vanish mirror shatter
+ * Full-board VFX overlay for Juggernaut Boss Mode (Phase 1 & Phase 2 Apotheosis):
+ * - Unstable Orb: continuous handoff with zero blink between launch & persistent 5x5 containment tendrils
+ * - Eater: dark crimson orb expands within range 2, devours enemies into void tendrils & leaves 3s Withered tiles
+ * - Illusionary Beam: rotating prismatic sigil, fast annihilation Rainbow 3x3 beam & temporary hint outline
+ * - Phase 2 Apotheosis: massive faceted rainbow crystal wings + bold rainbow "Apotheosis" label (no flash frame)
+ * - Damned: center row-split chasm + 2–5 staggered crimson snipes with black-and-red Impact Frame
+ * - Effort: live 2s crackling beam held & dragged across the board with pulse rings on hit pieces
  */
 @Composable
 fun JuggernautVfxOverlay(
   snapshot: MultiSnapshot,
   boardFlipped: Boolean,
+  activeEffortTipNorm: Offset? = null,
   modifier: Modifier = Modifier,
 ) {
   val orbProgress = remember { Animatable(1f) }
   val disconnectProgress = remember { Animatable(1f) }
-  val hellProgress = remember { Animatable(1f) }
+  val eaterProgress = remember { Animatable(1f) }
   val recoilProgress = remember { Animatable(1f) }
   val beamProgress = remember { Animatable(1f) }
   val illusionFlashProgress = remember { Animatable(1f) }
   val hitProgress = remember { Animatable(1f) }
   val illusionProgress = remember { Animatable(1f) }
+  val damnedProgress = remember { Animatable(1f) }
+  val effortTickProgress = remember { Animatable(1f) }
 
   val orbEvent: UnstableOrbVfxEvent? = snapshot.lastUnstableOrbVfx
   val disconnectEvent: OrbDisconnectVfxEvent? = snapshot.lastOrbDisconnectVfx
-  val hellEvent: HellPathVfxEvent? = snapshot.lastHellPathVfx
+  val eaterEvent: EaterVfxEvent? = snapshot.lastEaterVfx
   val recoilEvent: ScourgeRecoilVfxEvent? = snapshot.lastScourgeRecoilVfx
   val beamEvent: IllusionaryBeamVfxEvent? = snapshot.lastIllusionaryBeamVfx
   val hitEvent: JuggernautHitVfxEvent? = snapshot.lastJuggernautHitVfx
   val illusionEvent: IllusionTriggeredVfxEvent? = snapshot.lastIllusionTriggeredVfx
+  val damnedEvent: DamnedVfxEvent? = snapshot.lastDamnedVfx
+  val effortEvent: EffortTickVfxEvent? = snapshot.lastEffortTickVfx
 
   val hasPersistentTethers = snapshot.activeOrbCell != null && snapshot.orbTetheredCells.isNotEmpty()
   val hasScourgeFire = snapshot.scourgeFireTurns.isNotEmpty()
+  val hasWithered = snapshot.witheredUntilMs.isNotEmpty()
+  val isApotheosis = snapshot.juggernautPhase >= 2
+
+  var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(hasWithered) {
+    while (hasWithered) {
+      clockMs = System.currentTimeMillis()
+      delay(60L)
+    }
+  }
 
   val ambientTransition = rememberInfiniteTransition(label = "juggernaut_ambient")
   val ambientPhase by ambientTransition.animateFloat(
     initialValue = 0f,
     targetValue = (2.0 * PI).toFloat(),
-    animationSpec = infiniteRepeatable(tween(durationMillis = 1000, easing = LinearEasing), RepeatMode.Restart),
+    animationSpec = infiniteRepeatable(tween(durationMillis = 1200, easing = LinearEasing), RepeatMode.Restart),
     label = "juggernaut_phase",
   )
 
@@ -99,10 +123,10 @@ fun JuggernautVfxOverlay(
       disconnectProgress.animateTo(1f, tween(durationMillis = 500, easing = FastOutSlowInEasing))
     }
   }
-  LaunchedEffect(hellEvent?.id) {
-    if (hellEvent != null) {
-      hellProgress.snapTo(0f)
-      hellProgress.animateTo(1f, tween(durationMillis = 780, easing = FastOutSlowInEasing))
+  LaunchedEffect(eaterEvent?.id) {
+    if (eaterEvent != null) {
+      eaterProgress.snapTo(0f)
+      eaterProgress.animateTo(1f, tween(durationMillis = 820, easing = FastOutSlowInEasing))
     }
   }
   LaunchedEffect(recoilEvent?.id) {
@@ -115,9 +139,7 @@ fun JuggernautVfxOverlay(
     if (beamEvent != null) {
       beamProgress.snapTo(0f)
       illusionFlashProgress.snapTo(0f)
-      // Faster & more violent annihilation blast
       beamProgress.animateTo(1f, tween(durationMillis = 360, easing = FastOutLinearInEasing))
-      // Brief rainbow outline hint strictly after the beam, then vanishes permanently
       illusionFlashProgress.animateTo(1f, tween(durationMillis = 600, easing = FastOutSlowInEasing))
     }
   }
@@ -133,20 +155,39 @@ fun JuggernautVfxOverlay(
       illusionProgress.animateTo(1f, tween(durationMillis = 660, easing = FastOutSlowInEasing))
     }
   }
+  LaunchedEffect(damnedEvent?.id) {
+    if (damnedEvent != null) {
+      damnedProgress.snapTo(0f)
+      damnedProgress.animateTo(1f, tween(durationMillis = 1280, easing = LinearEasing))
+    }
+  }
+  LaunchedEffect(effortEvent?.id) {
+    if (effortEvent != null) {
+      effortTickProgress.snapTo(0f)
+      effortTickProgress.animateTo(1f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
+    }
+  }
 
   val anyActive =
-    hasPersistentTethers ||
+    isApotheosis ||
+      hasPersistentTethers ||
       hasScourgeFire ||
+      hasWithered ||
+      activeEffortTipNorm != null ||
       orbProgress.value < 1f ||
       disconnectProgress.value < 1f ||
-      hellProgress.value < 1f ||
+      eaterProgress.value < 1f ||
       recoilProgress.value < 1f ||
       beamProgress.value < 1f ||
       illusionFlashProgress.value < 1f ||
       hitProgress.value < 1f ||
-      illusionProgress.value < 1f
+      illusionProgress.value < 1f ||
+      damnedProgress.value < 1f ||
+      effortTickProgress.value < 1f
 
   if (!anyActive) return
+
+  val textMeasurer = rememberTextMeasurer()
 
   Canvas(modifier = modifier.fillMaxSize()) {
     val rows = snapshot.gridSizeRows.coerceAtLeast(1)
@@ -161,13 +202,32 @@ fun JuggernautVfxOverlay(
     }
 
     val phase = ambientPhase
+    val nowMs = clockMs
 
-    // 0. Persistent Irregular Violent Scourge Fire fissures & asymmetric randomized flames
+    // 0A. Persistent 3-second Withered dark cracked void tiles (from Eater)
+    if (hasWithered) {
+      snapshot.witheredUntilMs.forEach { (cell, untilMs) ->
+        val remMs = (untilMs - nowMs).coerceAtLeast(0L)
+        if (remMs > 0L) {
+          val frac = (remMs.toFloat() / JuggernautEngine.WITHERED_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+          drawWitheredVoidTile(
+            center = centerOf(cell),
+            cellW = cellW,
+            cellH = cellH,
+            phase = phase + cell.row * 1.1f + cell.col * 1.7f,
+            remainingFrac = frac,
+            seed = cell.row * 53 + cell.col * 97,
+          )
+        }
+      }
+    }
+
+    // 0B. Legacy Scourge fire tiles if present
     if (hasScourgeFire) {
       snapshot.scourgeFireTurns.forEach { (cell, turns) ->
         val c = centerOf(cell)
         val intensity = (turns / 4f).coerceIn(0.48f, 1f)
-        val tileSeed = (hellEvent?.id?.toInt() ?: 7) * 31 + cell.row * 97 + cell.col * 173
+        val tileSeed = cell.row * 97 + cell.col * 173 + 7
         drawIrregularScourgeTile(
           center = c,
           cellW = cellW,
@@ -191,13 +251,13 @@ fun JuggernautVfxOverlay(
         cellH = cellH,
         boardFlipped = boardFlipped,
         phase = phase,
-        alpha = 0.85f,
+        alpha = 0.88f,
       )
       drawEnergyOrbCore(
         center = orbPt,
         cellW = cellW,
         phase = phase,
-        alpha = 0.96f,
+        alpha = 0.98f,
         tetherCount = snapshot.orbTetheredCells.size,
       )
       snapshot.orbTetheredCells.forEachIndexed { idx, tCell ->
@@ -210,11 +270,10 @@ fun JuggernautVfxOverlay(
           end = dst,
           cellW = cellW * powerScale,
           phase = phase + idx * 1.9f,
-          alpha = 0.95f * unstableFlicker,
+          alpha = 0.96f * unstableFlicker,
           seed = idx + tCell.row * 7 + tCell.col * 13,
           highPower = stunLeft >= 4,
         )
-        // Crackling energy halo clinging to enemy; thicker violet for Overcharged (4-6), cyan for (2-3)
         val haloColor = if (stunLeft >= 4) Color(0xFFA78BFA) else Color(0xFF38BDF8)
         drawCircle(
           color = haloColor.copy(alpha = 0.82f * unstableFlicker),
@@ -222,7 +281,6 @@ fun JuggernautVfxOverlay(
           center = dst,
           style = Stroke(width = 2.0f + stunLeft * 0.36f),
         )
-        // Tiny orbiting corona sparks on tethered enemy
         for (sp in 0..1) {
           val sAng = phase * (2.6f + sp) + idx * 1.7f + sp * PI.toFloat()
           val sr = cellW * 0.38f
@@ -235,14 +293,15 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 1. Unstable Orb launch animation: propelled plasma ball -> range-2 shockwave -> clinging lightning tendrils
+    // 1. Unstable Orb launch animation (fixed seamless handoff: no fade-out blink before persistent orb starts!)
     val op = orbProgress.value
     if (orbEvent != null && op < 1f) {
       val start = centerOf(orbEvent.fromCell)
       val dest = centerOf(orbEvent.orbCell)
       val travelFrac = (op / 0.30f).coerceIn(0f, 1f)
       val orbPos = Offset(start.x + (dest.x - start.x) * travelFrac, start.y + (dest.y - start.y) * travelFrac)
-      val fade = if (op < 0.78f) 1f else ((1f - op) / 0.22f).coerceIn(0f, 1f)
+      val keepContinuous = hasPersistentTethers && snapshot.activeOrbCell == orbEvent.orbCell
+      val fade = if (keepContinuous || op < 0.78f) 1f else ((1f - op) / 0.22f).coerceIn(0f, 1f)
 
       if (travelFrac < 1f) {
         drawLine(
@@ -284,7 +343,7 @@ fun JuggernautVfxOverlay(
 
       drawEnergyOrbCore(
         center = orbPos,
-        cellW = cellW * (0.92f + if (travelFrac >= 1f) 0.18f * sin(op * 26f) else 0f),
+        cellW = cellW * (0.94f + if (travelFrac >= 1f) 0.12f * sin(op * 24f) else 0f),
         phase = phase + op * 8f,
         alpha = fade,
         tetherCount = orbEvent.zappedCells.size,
@@ -324,7 +383,7 @@ fun JuggernautVfxOverlay(
           if (tendrilReach >= 0.9f) {
             drawCircle(
               color = (if (stunLvl >= 4) Color(0xFFE879F9) else Color(0xFFFDE047)).copy(alpha = fade * 0.94f),
-              radius = cellW * (0.28f + strikeT * 0.22f),
+              radius = cellW * (0.28f + (1f - strikeT) * 0.18f),
               center = end,
               style = Stroke(width = 3.6f),
             )
@@ -333,7 +392,7 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 1.5 Lightning Tendril Disconnect snap VFX (when stun finishes or enemy moves beyond range 2)
+    // 1.5 Lightning Tendril Disconnect snap VFX
     val dp = disconnectProgress.value
     if (disconnectEvent != null && dp < 1f) {
       val orbPt = centerOf(disconnectEvent.orbCell)
@@ -361,141 +420,95 @@ fun JuggernautVfxOverlay(
       )
     }
 
-    // 2. Hell Path — charging afterimages, irregular rough magma chasm, seismic shockwaves & flying magma shards
-    val hp = hellProgress.value
-    if (hellEvent != null && hellEvent.path.size >= 2 && hp < 1f) {
-      val fade = (1f - hp).coerceIn(0f, 1f)
-      val pts = hellEvent.path.map(::centerOf)
-      val rng = Random(hellEvent.id * 7919L + 13L)
+    // 2. Eater — crimson blood-red orb thrown to target, expands within range 2, blackens & devours touched cells
+    val ep = eaterProgress.value
+    if (eaterEvent != null && ep < 1f) {
+      val start = centerOf(eaterEvent.fromCell)
+      val dest = centerOf(eaterEvent.orbCell)
+      val travelT = (ep / 0.28f).coerceIn(0f, 1f)
+      val orbPos = Offset(start.x + (dest.x - start.x) * travelT, start.y + (dest.y - start.y) * travelT)
+      val fade = if (ep < 0.72f) 1f else ((1f - ep) / 0.28f).coerceIn(0f, 1f)
 
-      val roughPath =
-        Path().apply {
-          moveTo(pts.first().x, pts.first().y)
-          for (i in 1 until pts.size) {
-            val prev = pts[i - 1]
-            val cur = pts[i]
-            val dx = cur.x - prev.x
-            val dy = cur.y - prev.y
-            val len = hypot(dx, dy).coerceAtLeast(1f)
-            val nx = -dy / len
-            val ny = dx / len
-            for (k in 1..2) {
-              val t = k / 3f + (rng.nextFloat() - 0.5f) * 0.14f
-              val jitter = (rng.nextFloat() - 0.5f) * cellW * 0.64f
-              lineTo(prev.x + dx * t + nx * jitter, prev.y + dy * t + ny * jitter)
-            }
-            val endJitter = if (i < pts.lastIndex) (rng.nextFloat() - 0.5f) * cellW * 0.28f else 0f
-            lineTo(cur.x + nx * endJitter, cur.y + ny * endJitter)
-          }
-        }
-
-      // Charging fiery afterimage silhouettes racing down the path
-      if (hp < 0.72f) {
-        val trailT = (hp / 0.72f).coerceIn(0f, 1f)
-        for (ghost in 0..2) {
-          val gPos = (trailT - ghost * 0.14f).coerceIn(0f, 1f)
-          val segF = gPos * (pts.size - 1)
-          val segIdx = segF.toInt().coerceIn(0, pts.lastIndex - 1)
-          val localT = segF - segIdx
-          val gx = pts[segIdx].x + (pts[segIdx + 1].x - pts[segIdx].x) * localT
-          val gy = pts[segIdx].y + (pts[segIdx + 1].y - pts[segIdx].y) * localT
-          val gAlpha = (1f - trailT) * (0.65f - ghost * 0.18f)
-          drawCircle(
-            brush = Brush.radialGradient(
-              listOf(Color(0xFFFEF08A).copy(alpha = gAlpha), Color(0xFFEA580C).copy(alpha = gAlpha * 0.6f), Color.Transparent),
-              center = Offset(gx, gy),
-              radius = cellW * 0.52f,
-            ),
-            radius = cellW * 0.52f,
-            center = Offset(gx, gy),
-          )
-        }
-      }
-
-      // Asymmetric scorched soot splats & branching volcanic fracture cracks
-      pts.forEach { pt ->
-        val blotR = cellW * (0.44f + rng.nextFloat() * 0.36f)
-        drawCircle(
-          color = Color(0xFF1C0A0A).copy(alpha = fade * 0.68f),
-          radius = blotR,
-          center = Offset(pt.x + (rng.nextFloat() - 0.5f) * cellW * 0.35f, pt.y + (rng.nextFloat() - 0.5f) * cellH * 0.35f),
-        )
-        val branchCount = 2 + rng.nextInt(3)
-        repeat(branchCount) {
-          val ang = rng.nextDouble(0.0, 2.0 * PI)
-          val reach = cellW * (0.48f + rng.nextFloat() * 0.58f)
-          val mx = pt.x + (cos(ang) * reach * 0.45).toFloat() + (rng.nextFloat() - 0.5f) * cellW * 0.22f
-          val my = pt.y + (sin(ang) * reach * 0.45).toFloat() + (rng.nextFloat() - 0.5f) * cellH * 0.22f
-          val ex = pt.x + (cos(ang) * reach).toFloat()
-          val ey = pt.y + (sin(ang) * reach).toFloat()
-          val sp = Path().apply {
-            moveTo(pt.x, pt.y)
-            lineTo(mx, my)
-            lineTo(ex, ey)
-          }
-          drawPath(sp, Color(0xFF7F1D1D).copy(alpha = fade * 0.88f), style = Stroke(width = 6f, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-          drawPath(sp, Color(0xFFFEF08A).copy(alpha = fade * 0.88f), style = Stroke(width = 1.9f, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-        }
-      }
-
-      drawPath(roughPath, Color(0xFF450A0A).copy(alpha = fade * 0.90f), style = Stroke(width = cellW * 1.28f, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-      drawPath(roughPath, Color(0xFFDC2626).copy(alpha = fade * 0.86f), style = Stroke(width = cellW * 0.86f, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-      drawPath(roughPath, Color(0xFFF97316).copy(alpha = fade * 0.94f), style = Stroke(width = cellW * 0.44f, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-      drawPath(roughPath, Color(0xFFFEF08A).copy(alpha = fade * 0.98f), style = Stroke(width = cellW * 0.14f, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-
-      // Chaotic irregular ember shards erupting along the rough trail
-      pts.forEach { pt ->
-        repeat(8) {
-          val ang = rng.nextDouble(0.0, 2.0 * PI)
-          val dist = cellW * (0.20f + hp * (0.48f + rng.nextFloat() * 0.88f))
-          drawCircle(
-            color = (if (rng.nextBoolean()) Color(0xFFFACC15) else Color(0xFFEF4444)).copy(alpha = fade),
-            radius = cellW * (0.036f + rng.nextFloat() * 0.052f) * fade + 1f,
-            center = Offset(pt.x + (cos(ang) * dist).toFloat(), pt.y + (sin(ang) * dist).toFloat()),
-          )
-        }
-      }
-
-      // Seismic shockwave push bolts onto adjacent shoved enemies
-      hellEvent.shovedCells.forEach { (fromS, toS) ->
-        val sPt = centerOf(fromS)
-        val ePt = centerOf(toS)
+      if (travelT < 1f) {
         drawLine(
-          color = Color(0xFFFB923C).copy(alpha = fade * 0.9f),
-          start = sPt,
-          end = ePt,
-          strokeWidth = cellW * 0.16f * fade + 2f,
+          color = Color(0xFF7F1D1D).copy(alpha = 0.85f),
+          start = start,
+          end = orbPos,
+          strokeWidth = cellW * 0.36f,
           cap = StrokeCap.Round,
         )
-        drawCircle(
-          color = Color(0xFFFDE047).copy(alpha = fade * 0.85f),
-          radius = cellW * (0.24f + hp * 0.35f),
-          center = ePt,
-          style = Stroke(width = 3.2f * fade + 1f),
+        drawLine(
+          color = Color(0xFFEF4444).copy(alpha = 0.92f),
+          start = start,
+          end = orbPos,
+          strokeWidth = cellW * 0.16f,
+          cap = StrokeCap.Round,
         )
       }
 
-      // Blocker crush shockwave on intended last cell
-      hellEvent.crushedCell?.let { cc ->
-        val cpt = centerOf(cc)
-        drawCircle(color = Color(0xFFDC2626).copy(alpha = fade * 0.62f), radius = cellW * (0.38f + hp * 1.32f), center = cpt)
-        drawCircle(color = Color(0xFFFEF08A).copy(alpha = fade), radius = cellW * (0.28f + hp * 1.02f), center = cpt, style = Stroke(width = 7.5f * fade + 1.5f))
-        for (s in 0 until 10) {
-          val ang = s * (PI / 5.0) + hp * 1.2
-          val r0 = cellW * (0.18f + hp * 0.4f)
-          val r1 = cellW * (0.42f + hp * 1.1f)
+      val orbRadius =
+        if (ep < 0.28f) cellW * 0.56f
+        else cellW * (0.56f + ((ep - 0.28f) / 0.72f) * 2.15f)
+
+      // Expanding crimson devour aura with obsidian blackening center
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            Color.Black.copy(alpha = fade * 0.92f),
+            Color(0xFF450A0A).copy(alpha = fade * 0.86f),
+            Color(0xFFDC2626).copy(alpha = fade * 0.78f),
+            Color(0xFFFF1744).copy(alpha = fade * 0.42f),
+            Color.Transparent,
+          ),
+          center = orbPos,
+          radius = orbRadius * 1.18f,
+        ),
+        radius = orbRadius * 1.18f,
+        center = orbPos,
+      )
+      drawCircle(
+        color = Color(0xFFFF1744).copy(alpha = fade * 0.92f),
+        radius = orbRadius,
+        center = orbPos,
+        style = Stroke(width = 4.2f * fade + 1.4f),
+      )
+
+      // Blackening tendrils & devoured cell implosions
+      if (ep >= 0.28f) {
+        val devourT = ((ep - 0.28f) / 0.72f).coerceIn(0f, 1f)
+        eaterEvent.devouredCells.forEachIndexed { idx, dc ->
+          val dPt = centerOf(dc)
           drawLine(
-            color = Color(0xFFFACC15).copy(alpha = fade),
-            start = Offset(cpt.x + (cos(ang) * r0).toFloat(), cpt.y + (sin(ang) * r0).toFloat()),
-            end = Offset(cpt.x + (cos(ang) * r1).toFloat(), cpt.y + (sin(ang) * r1).toFloat()),
-            strokeWidth = 3.5f * fade + 1f,
+            color = Color.Black.copy(alpha = fade * 0.92f),
+            start = dest,
+            end = dPt,
+            strokeWidth = cellW * 0.16f * fade,
             cap = StrokeCap.Round,
+          )
+          drawLine(
+            color = Color(0xFFEF4444).copy(alpha = fade * 0.84f),
+            start = dest,
+            end = dPt,
+            strokeWidth = cellW * 0.055f * fade,
+            cap = StrokeCap.Round,
+          )
+          val implR = cellW * (0.52f * (1f - devourT * 0.65f))
+          drawCircle(
+            color = Color.Black.copy(alpha = fade * 0.90f),
+            radius = implR,
+            center = dPt,
+          )
+          drawCircle(
+            color = Color(0xFFDC2626).copy(alpha = fade * 0.94f),
+            radius = cellW * (0.28f + devourT * 0.34f),
+            center = dPt,
+            style = Stroke(width = 3.2f * fade + 1f),
           )
         }
       }
     }
 
-    // 2.5 Scourge Fire Recoil eruption when an enemy walks onto fire and bounces 1 cell away
+    // 2.5 Scourge Fire Recoil eruption (legacy compatibility)
     val rp = recoilProgress.value
     if (recoilEvent != null && rp < 1f) {
       val firePt = centerOf(recoilEvent.fireCell)
@@ -516,7 +529,7 @@ fun JuggernautVfxOverlay(
       )
     }
 
-    // 3. Illusionary Beam — rotating prismatic sigil + ultra-fast annihilation Rainbow 3x3 beam + traveling shock rings
+    // 3. Illusionary Beam
     val bp = beamProgress.value
     val rainbow =
       listOf(
@@ -542,13 +555,11 @@ fun JuggernautVfxOverlay(
       val beamReach = hypot(size.width, size.height) * (0.68f + (bp * 3.1f).coerceAtMost(1f) * 1.15f)
       val end = Offset(from.x + ux * beamReach, from.y + uy * beamReach)
 
-      // Peak discharge flash backdrop tint
       if (bp < 0.26f) {
         val flashAlpha = (1f - bp / 0.26f) * 0.30f
         drawRect(color = Color.White.copy(alpha = flashAlpha), size = size)
       }
 
-      // Rotating octagonal prismatic muzzle sigil under Juggernaut
       val sigilR = cellW * (0.95f + bp * 0.5f)
       val sigilPath = Path().apply {
         for (k in 0 until 8) {
@@ -566,7 +577,6 @@ fun JuggernautVfxOverlay(
       )
 
       val totalWidth = cellW * (3.72f + sin(bp * 56f) * 0.38f)
-      // Outer violent 7-band rainbow blast sheath
       rainbow.forEachIndexed { idx, color ->
         val t = (idx.toFloat() / (rainbow.size - 1)) - 0.5f
         val offX = nx * t * totalWidth
@@ -580,7 +590,6 @@ fun JuggernautVfxOverlay(
         )
       }
 
-      // Traveling prismatic shockwave rings surging down the beam corridor
       for (ringIdx in 0..2) {
         val ringF = ((bp * 1.6f + ringIdx * 0.28f) % 1f)
         val rCenter = Offset(from.x + (end.x - from.x) * ringF * 0.55f, from.y + (end.y - from.y) * ringF * 0.55f)
@@ -594,7 +603,6 @@ fun JuggernautVfxOverlay(
         )
       }
 
-      // 6 chaotic jagged annihilation arcs tearing along the beam
       for (arcIdx in 0..5) {
         val side = if (arcIdx % 2 == 0) 1f else -1f
         val arcPath =
@@ -622,7 +630,6 @@ fun JuggernautVfxOverlay(
         )
       }
 
-      // Blinding white-hot laser core + muzzle explosion
       drawLine(color = Color.White.copy(alpha = fade), start = from, end = end, strokeWidth = cellW * 0.66f, cap = StrokeCap.Round)
       drawCircle(
         brush = Brush.radialGradient(
@@ -634,7 +641,6 @@ fun JuggernautVfxOverlay(
         center = from,
       )
 
-      // Annihilation diamond prism-shatter bursts over every killed enemy (3–5)
       beamEvent.killedCells.forEachIndexed { idx, kc ->
         val kpt = centerOf(kc)
         drawCircle(color = Color.White.copy(alpha = fade * 0.88f), radius = cellW * (0.36f + bp * 0.92f), center = kpt)
@@ -658,7 +664,6 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // Brief rainbow outline hint strictly during the beam & short fade right after (never persists on future turns!)
     val ifp = illusionFlashProgress.value
     if (beamEvent != null && (bp < 1f || ifp < 1f)) {
       val flashAlpha = if (bp < 1f) 1f else (1f - ifp).coerceIn(0f, 1f)
@@ -696,7 +701,226 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 4. Boss Hit impact ring + shard flash
+    // 4. Phase 2 Apotheosis: Damned (board halving crimson chasm + 2–5 staggered crimson snipes with BLACK & RED Impact Frame)
+    val dmp = damnedProgress.value
+    if (damnedEvent != null && dmp < 1f) {
+      val from = centerOf(damnedEvent.bossCell)
+      val fadeSplit = (1f - (dmp / 0.55f).coerceIn(0f, 1f))
+      if (fadeSplit > 0.01f && damnedEvent.splitRows.isNotEmpty()) {
+        val topRow = damnedEvent.splitRows.minOrNull() ?: 3
+        val botRow = damnedEvent.splitRows.maxOrNull() ?: 4
+        val y0 = topRow * cellH
+        val bandH = (botRow - topRow + 1) * cellH
+        drawRect(
+          brush = Brush.verticalGradient(
+            listOf(Color(0xFF450A0A).copy(alpha = fadeSplit * 0.72f), Color(0xFFDC2626).copy(alpha = fadeSplit * 0.85f), Color(0xFF450A0A).copy(alpha = fadeSplit * 0.72f)),
+            startY = y0,
+            endY = y0 + bandH,
+          ),
+          topLeft = Offset(0f, y0),
+          size = Size(size.width, bandH),
+        )
+        val seamY = y0 + bandH * 0.5f
+        drawLine(Color.Black.copy(alpha = fadeSplit), Offset(0f, seamY), Offset(size.width, seamY), strokeWidth = cellH * 0.34f)
+        drawLine(Color(0xFFFF1744).copy(alpha = fadeSplit), Offset(0f, seamY), Offset(size.width, seamY), strokeWidth = cellH * 0.14f)
+      }
+
+      // Check staggered Snipes for Black & Red Impact Frame + Crimson Snipe Beams
+      val strikeWindow = 0.24f
+      val impactWindow = 0.075f
+      var impactColorBurst = false
+      var activeImpactCenter = from
+      for (strike in damnedEvent.strikes) {
+        val local = ((dmp - strike.delayFraction) / impactWindow)
+        if (local in 0f..1f) {
+          impactColorBurst = true
+          activeImpactCenter = centerOf(strike.targetCell)
+          break
+        }
+      }
+      if (impactColorBurst) {
+        drawRect(color = Color.Black.copy(alpha = 0.78f), size = size)
+        // Sharp crimson impact speedlines radiating from the strike point
+        for (i in 0 until 14) {
+          val ang = i * (2.0 * PI / 14.0) + dmp * 12.0
+          val inner = cellW * 0.55f
+          val outer = hypot(size.width, size.height)
+          drawLine(
+            color = if (i % 2 == 0) Color(0xFFDC2626) else Color(0xFF7F1D1D),
+            start = Offset(activeImpactCenter.x + (cos(ang) * inner).toFloat(), activeImpactCenter.y + (sin(ang) * inner).toFloat()),
+            end = Offset(activeImpactCenter.x + (cos(ang) * outer).toFloat(), activeImpactCenter.y + (sin(ang) * outer).toFloat()),
+            strokeWidth = 6.5f,
+          )
+        }
+      }
+
+      damnedEvent.strikes.forEach { strike ->
+        val localT = ((dmp - strike.delayFraction) / strikeWindow).coerceIn(0f, 1f)
+        if (dmp >= strike.delayFraction && localT < 1f) {
+          val dst = centerOf(strike.targetCell)
+          val sFade = (1f - localT).coerceIn(0f, 1f)
+          // Black outer casing + violent crimson beam core (instead of white)
+          drawLine(
+            color = Color.Black.copy(alpha = sFade * 0.94f),
+            start = from,
+            end = dst,
+            strokeWidth = cellW * 0.36f * sFade + 4f,
+            cap = StrokeCap.Round,
+          )
+          drawLine(
+            color = Color(0xFF991B1B).copy(alpha = sFade * 0.92f),
+            start = from,
+            end = dst,
+            strokeWidth = cellW * 0.24f * sFade + 3f,
+            cap = StrokeCap.Round,
+          )
+          drawLine(
+            color = Color(0xFFFF1744).copy(alpha = sFade),
+            start = from,
+            end = dst,
+            strokeWidth = cellW * 0.10f * sFade + 1.5f,
+            cap = StrokeCap.Round,
+          )
+          // Impact crimson X shatter on sniped piece
+          val xr = cellW * (0.34f + localT * 0.62f)
+          drawCircle(
+            color = Color(0xFFEF4444).copy(alpha = sFade * 0.85f),
+            radius = xr,
+            center = dst,
+            style = Stroke(width = 4.5f * sFade + 1.5f),
+          )
+          drawLine(Color(0xFFFF1744).copy(alpha = sFade), Offset(dst.x - xr, dst.y - xr), Offset(dst.x + xr, dst.y + xr), strokeWidth = 4.5f * sFade + 1f)
+          drawLine(Color(0xFFFF1744).copy(alpha = sFade), Offset(dst.x + xr, dst.y - xr), Offset(dst.x - xr, dst.y + xr), strokeWidth = 4.5f * sFade + 1f)
+        }
+      }
+    }
+
+    // 5. Phase 2 Apotheosis: Effort live continuous drag beam (2s, 0.25 dmg per 0.5s)
+    val bossCell = JuggernautEngine.findBossCell(snapshot.board)
+    val liveTip = activeEffortTipNorm
+    val etp = effortTickProgress.value
+    if (bossCell != null && liveTip != null) {
+      val origin = centerOf(bossCell)
+      val tip = Offset(liveTip.x.coerceIn(0f, 1f) * size.width, liveTip.y.coerceIn(0f, 1f) * size.height)
+      val pulse = 1f + sin(phase * 9f) * 0.14f
+      // Outer violent crimson-gold-violet energy beam
+      drawLine(
+        color = Color(0xFF7F1D1D).copy(alpha = 0.84f),
+        start = origin,
+        end = tip,
+        strokeWidth = cellW * 0.88f * pulse,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = Color(0xFFFF1744).copy(alpha = 0.92f),
+        start = origin,
+        end = tip,
+        strokeWidth = cellW * 0.48f * pulse,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = Color(0xFFFDE047).copy(alpha = 0.92f),
+        start = origin,
+        end = tip,
+        strokeWidth = cellW * 0.22f * pulse,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = Color.White,
+        start = origin,
+        end = tip,
+        strokeWidth = cellW * 0.08f,
+        cap = StrokeCap.Round,
+      )
+      // Crackling helix around beam
+      val bdx = tip.x - origin.x
+      val bdy = tip.y - origin.y
+      val blen = hypot(bdx, bdy).coerceAtLeast(1f)
+      val bnx = -bdy / blen
+      val bny = bdx / blen
+      val helix = Path().apply {
+        val steps = 14
+        for (i in 0..steps) {
+          val t = i.toFloat() / steps
+          val w = if (i == 0 || i == steps) 0f else sin(i * 1.9f - phase * 10f) * cellW * 0.42f
+          val px = origin.x + bdx * t + bnx * w
+          val py = origin.y + bdy * t + bny * w
+          if (i == 0) moveTo(px, py) else lineTo(px, py)
+        }
+      }
+      drawPath(helix, Color(0xFF00E5FF).copy(alpha = 0.88f), style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+      drawCircle(
+        brush = Brush.radialGradient(
+          listOf(Color.White, Color(0xFFFF1744).copy(alpha = 0.85f), Color.Transparent),
+          center = tip,
+          radius = cellW * 0.95f * pulse,
+        ),
+        radius = cellW * 0.95f * pulse,
+        center = tip,
+      )
+    }
+
+    if (effortEvent != null && etp < 1f) {
+      val eFade = (1f - etp).coerceIn(0f, 1f)
+      effortEvent.hitCells.forEach { hc ->
+        val pt = centerOf(hc)
+        drawCircle(
+          color = Color(0xFFFF1744).copy(alpha = eFade * 0.65f),
+          radius = cellW * (0.28f + etp * 0.56f),
+          center = pt,
+          style = Stroke(width = 4.2f * eFade + 1.2f),
+        )
+        drawCircle(
+          color = Color(0xFFFDE047).copy(alpha = eFade * 0.9f),
+          radius = cellW * (0.18f + etp * 0.40f),
+          center = pt,
+          style = Stroke(width = 2.4f * eFade),
+        )
+      }
+    }
+
+    // 6. Phase 2 "Apotheosis" label centered on Boss (rainbow violent bold font, NO flash frame effect)
+    if (isApotheosis && bossCell != null) {
+      val bpPt = centerOf(bossCell)
+      val fontSp = (cellW / density * 0.24f).coerceIn(10f, 16f).sp
+      val rainbowTextBrush = Brush.horizontalGradient(
+        colors = listOf(
+          Color(0xFFFF1744),
+          Color(0xFFFF9100),
+          Color(0xFFFFEA00),
+          Color(0xFF00E676),
+          Color(0xFF00E5FF),
+          Color(0xFF7C4DFF),
+          Color(0xFFFF4081),
+        )
+      )
+      val labelStr = "Apotheosis"
+      val darkOutline = textMeasurer.measure(
+        text = labelStr,
+        style = TextStyle(
+          fontSize = fontSp,
+          fontWeight = FontWeight.Black,
+          letterSpacing = 0.8.sp,
+          color = Color.Black,
+          drawStyle = Stroke(width = 5.5f, join = StrokeJoin.Round),
+        ),
+      )
+      val rainbowFill = textMeasurer.measure(
+        text = labelStr,
+        style = TextStyle(
+          fontSize = fontSp,
+          fontWeight = FontWeight.Black,
+          letterSpacing = 0.8.sp,
+          brush = rainbowTextBrush,
+        ),
+      )
+      val tx = bpPt.x - rainbowFill.size.width * 0.5f
+      val ty = bpPt.y - rainbowFill.size.height * 0.5f
+      drawText(darkOutline, topLeft = Offset(tx, ty))
+      drawText(rainbowFill, topLeft = Offset(tx, ty))
+    }
+
+    // 7. Boss Hit impact ring + shard flash
     val hitP = hitProgress.value
     if (hitEvent != null && hitP < 1f) {
       val pt = centerOf(hitEvent.cell)
@@ -717,7 +941,7 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 5. Illusion vanished mirror-shatter burst
+    // 8. Illusion vanished mirror-shatter burst
     val illP = illusionProgress.value
     if (illusionEvent != null && illP < 1f) {
       val pt = centerOf(illusionEvent.cell)
@@ -734,6 +958,349 @@ fun JuggernautVfxOverlay(
       drawCircle(color = Color(0xFF67E8F9).copy(alpha = fade * 0.65f), radius = cellW * (0.18f + illP * 0.72f), center = pt, style = Stroke(width = 2.2f))
     }
   }
+}
+
+/**
+ * Draws the large, intricate faceted Rainbow Crystal Wings behind the Boss piece in Phase 2 (Apotheosis),
+ * faithfully replicating the twin shoulder halo rings (with 4 cardinal spikes), 7 spectral faceted crystal primary
+ * feathers (Red -> Orange -> Yellow -> Green -> Cyan -> Cobalt -> Magenta), inner lower crystal plumage,
+ * and detached crimson-gold lower diamond shards. Zero flash frame effects.
+ */
+@Composable
+fun ApotheosisWingsUnderlay(
+  snapshot: MultiSnapshot,
+  boardFlipped: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  if (snapshot.gameMode != com.example.chess.GameMode.JUGGERNAUT || snapshot.juggernautPhase < 2) return
+  val bossCell = JuggernautEngine.findBossCell(snapshot.board) ?: return
+
+  val ambientTransition = rememberInfiniteTransition(label = "apotheosis_wings_anim")
+  val breathPhase by ambientTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = (2.0 * PI).toFloat(),
+    animationSpec = infiniteRepeatable(tween(durationMillis = 2600, easing = LinearEasing), RepeatMode.Restart),
+    label = "wings_breath",
+  )
+
+  Canvas(modifier = modifier.fillMaxSize()) {
+    val rows = snapshot.gridSizeRows.coerceAtLeast(1)
+    val cols = snapshot.gridCols.coerceAtLeast(1)
+    val cellW = size.width / cols
+    val cellH = size.height / rows
+    val vr = if (boardFlipped) (rows - 1 - bossCell.row) else bossCell.row
+    val vc = if (boardFlipped) (cols - 1 - bossCell.col) else bossCell.col
+    val bossPt = Offset((vc + 0.5f) * cellW, (vr + 0.5f) * cellH)
+
+    val wingScale = cellW * (1.28f + 0.045f * sin(breathPhase))
+    val flapY = sin(breathPhase) * cellH * 0.06f
+
+    // Subtle soft prismatic aura behind Boss
+    drawCircle(
+      brush = Brush.radialGradient(
+        colors = listOf(
+          Color(0x55FF1744),
+          Color(0x337C3AED),
+          Color(0x2200E5FF),
+          Color.Transparent,
+        ),
+        center = bossPt,
+        radius = wingScale * 2.15f,
+      ),
+      radius = wingScale * 2.15f,
+      center = bossPt,
+    )
+
+    // Draw mirrored Left & Right crystal wings
+    drawCrystalWingSide(bossPt, wingScale, flapY, side = -1f)
+    drawCrystalWingSide(bossPt, wingScale, flapY, side = 1f)
+  }
+}
+
+private data class WingFeatherSpec(
+  val rootAngleDeg: Float,
+  val tipAngleDeg: Float,
+  val lengthScale: Float,
+  val widthScale: Float,
+  val lightColor: Color,
+  val midColor: Color,
+  val deepColor: Color,
+)
+
+private fun DrawScope.drawCrystalWingSide(
+  bossCenter: Offset,
+  scale: Float,
+  flapY: Float,
+  side: Float, // -1f = left wing, +1f = right wing
+) {
+  // Shoulder Halo Ring center flanking Boss
+  val hub = Offset(
+    x = bossCenter.x + side * scale * 0.62f,
+    y = bossCenter.y - scale * 0.14f + flapY * 0.35f,
+  )
+  val hubR = scale * 0.27f
+
+  // Helper to convert (localForwardX, localDownY) mirrored by side
+  fun pt(dx: Float, dy: Float): Offset = Offset(hub.x + side * dx * scale, hub.y + dy * scale)
+
+  // 1. Primary 7 Rainbow Faceted Crystal Feathers fanning from outer-top (Red) down to lower-inner (Magenta/Violet)
+  val primaryFeathers = listOf(
+    WingFeatherSpec(-132f, -142f, 2.02f, 0.21f, Color(0xFFFF6B81), Color(0xFFEF4444), Color(0xFF991B1B)), // Red
+    WingFeatherSpec(-148f, -152f, 1.72f, 0.19f, Color(0xFFFFB74D), Color(0xFFF97316), Color(0xFFC2410C)), // Orange
+    WingFeatherSpec(-163f, -166f, 1.46f, 0.18f, Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFCA8A04)), // Yellow
+    WingFeatherSpec(-178f, 179f, 1.24f, 0.17f, Color(0xFF86EFAC), Color(0xFF22C55E), Color(0xFF15803D)),  // Green
+    WingFeatherSpec(166f, 162f, 1.54f, 0.19f, Color(0xFF7DD3FC), Color(0xFF06B6D4), Color(0xFF0E7490)),   // Cyan
+    WingFeatherSpec(149f, 146f, 1.76f, 0.20f, Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E3A8A)),   // Cobalt
+    WingFeatherSpec(132f, 130f, 1.62f, 0.18f, Color(0xFFE879F9), Color(0xFF9333EA), Color(0xFF581C87)),   // Magenta-Violet
+  )
+
+  for ((idx, f) in primaryFeathers.withIndex()) {
+    // Convert angle in mirrored space: 0 deg points outward from Boss along +X*side, -90 deg points UP
+    // Map normalized wing fan angles so index 0 shoots UP-OUTWARD (-42 deg from horizontal!) down to index 6 (+46 deg)
+    val fanAngles = floatArrayOf(-44f, -31f, -18f, -4f, 11f, 27f, 43f)
+    val deg = fanAngles[idx]
+    val rad = (deg * PI / 180.0).toFloat()
+    val dirX = cos(rad)
+    val dirY = sin(rad)
+    val rootOffset = scale * 0.23f
+    val root = Offset(hub.x + side * dirX * rootOffset, hub.y + dirY * rootOffset)
+    val tip = Offset(
+      hub.x + side * dirX * scale * f.lengthScale,
+      hub.y + dirY * scale * f.lengthScale + flapY * (0.4f + (6 - idx) * 0.12f),
+    )
+    drawFacetedCrystalBlade(
+      root = root,
+      tip = tip,
+      halfWidth = scale * f.widthScale,
+      lightColor = f.lightColor,
+      midColor = f.midColor,
+      deepColor = f.deepColor,
+    )
+  }
+
+  // 2. Lower Secondary Layered Crystal Feathers pointing down-outward (Orange -> Green -> Cyan -> Blue -> Deep Violet spikes)
+  val lowerFeathers = listOf(
+    Triple(pt(-0.08f, 0.22f), pt(0.28f, 0.96f), Triple(Color(0xFFFB923C), Color(0xFFEA580C), Color(0xFF9A3412))),
+    Triple(pt(-0.02f, 0.26f), pt(-0.18f, 1.24f), Triple(Color(0xFF86EFAC), Color(0xFF16A34A), Color(0xFF14532D))),
+    Triple(pt(0.06f, 0.30f), pt(0.18f, 1.44f), Triple(Color(0xFF67E8F9), Color(0xFF06B6D4), Color(0xFF155E75))),
+    Triple(pt(0.12f, 0.34f), pt(0.46f, 1.52f), Triple(Color(0xFF93C5FD), Color(0xFF2563EB), Color(0xFF1E3A8A))),
+    Triple(pt(0.10f, 0.36f), pt(0.76f, 1.72f), Triple(Color(0xFFF0ABFC), Color(0xFFA855F7), Color(0xFF4C1D95))),
+    Triple(pt(-0.04f, 0.32f), pt(-0.02f, 1.62f), Triple(Color(0xFF818CF8), Color(0xFF4F46E5), Color(0xFF312E81))),
+  )
+  lowerFeathers.forEachIndexed { idx, (rPt, tPt, cols) ->
+    drawFacetedCrystalBlade(
+      root = rPt,
+      tip = Offset(tPt.x, tPt.y + flapY * 0.45f),
+      halfWidth = scale * (0.145f - idx * 0.008f),
+      lightColor = cols.first,
+      midColor = cols.second,
+      deepColor = cols.third,
+    )
+  }
+
+  // 3. Detached Crimson-Gold Crystal Diamond Shard floating at outer lower flank (Signature detail from art)
+  val shardCenter = Offset(hub.x + side * scale * 1.12f, hub.y + scale * 1.04f + flapY * 0.5f)
+  val shardTop = Offset(shardCenter.x - side * scale * 0.14f, shardCenter.y - scale * 0.25f)
+  val shardBot = Offset(shardCenter.x + side * scale * 0.16f, shardCenter.y + scale * 0.30f)
+  drawFacetedCrystalBlade(
+    root = shardTop,
+    tip = shardBot,
+    halfWidth = scale * 0.11f,
+    lightColor = Color(0xFFFCA5A5),
+    midColor = Color(0xFFEF4444),
+    deepColor = Color(0xFFF59E0B),
+    isDoubleTip = true,
+  )
+
+  // 4. Twin Circular Crimson-Violet Halo Shoulder Ring + 4 Cardinal Crystal Spikes
+  drawCircle(
+    color = Color(0x66FF1744),
+    radius = hubR * 1.32f,
+    center = hub,
+    style = Stroke(width = scale * 0.07f),
+  )
+  drawCircle(
+    brush = Brush.sweepGradient(
+      colors = listOf(
+        Color(0xFFFF1744),
+        Color(0xFFFFEA00),
+        Color(0xFFE040FB),
+        Color(0xFF7C4DFF),
+        Color(0xFFFF1744),
+      ),
+      center = hub,
+    ),
+    radius = hubR,
+    center = hub,
+    style = Stroke(width = scale * 0.088f),
+  )
+  drawCircle(
+    color = Color(0xFFFFF8E1),
+    radius = hubR,
+    center = hub,
+    style = Stroke(width = scale * 0.024f),
+  )
+
+  // 4 cardinal diamond crystal spikes on halo ring
+  val spikeDirs = listOf(
+    Offset(0f, -1f) to 0.34f,
+    Offset(0f, 1f) to 0.24f,
+    Offset(side, 0f) to 0.34f,
+    Offset(-side, 0f) to 0.22f,
+  )
+  for ((dir, lenRatio) in spikeDirs) {
+    val sRoot = Offset(hub.x + dir.x * hubR * 0.72f, hub.y + dir.y * hubR * 0.72f)
+    val sTip = Offset(hub.x + dir.x * (hubR + scale * lenRatio), hub.y + dir.y * (hubR + scale * lenRatio))
+    drawFacetedCrystalBlade(
+      root = sRoot,
+      tip = sTip,
+      halfWidth = scale * 0.055f,
+      lightColor = Color.White,
+      midColor = Color(0xFFFF4081),
+      deepColor = Color(0xFF9333EA),
+    )
+  }
+}
+
+private fun DrawScope.drawFacetedCrystalBlade(
+  root: Offset,
+  tip: Offset,
+  halfWidth: Float,
+  lightColor: Color,
+  midColor: Color,
+  deepColor: Color,
+  isDoubleTip: Boolean = false,
+) {
+  val dx = tip.x - root.x
+  val dy = tip.y - root.y
+  val len = hypot(dx, dy).coerceAtLeast(1f)
+  val ux = dx / len
+  val uy = dy / len
+  val nx = -uy
+  val ny = ux
+
+  val midFrac = if (isDoubleTip) 0.50f else 0.34f
+  val midPt = Offset(root.x + dx * midFrac, root.y + dy * midFrac)
+  val leftWing = Offset(midPt.x + nx * halfWidth, midPt.y + ny * halfWidth)
+  val rightWing = Offset(midPt.x - nx * halfWidth, midPt.y - ny * halfWidth)
+
+  // Upper bright crystalline facet
+  val upperFacet = Path().apply {
+    moveTo(root.x, root.y)
+    lineTo(leftWing.x, leftWing.y)
+    lineTo(tip.x, tip.y)
+    close()
+  }
+  drawPath(
+    path = upperFacet,
+    brush = Brush.linearGradient(listOf(lightColor, midColor), start = root, end = tip),
+  )
+
+  // Lower saturated facet
+  val lowerFacet = Path().apply {
+    moveTo(root.x, root.y)
+    lineTo(rightWing.x, rightWing.y)
+    lineTo(tip.x, tip.y)
+    close()
+  }
+  drawPath(
+    path = lowerFacet,
+    brush = Brush.linearGradient(listOf(midColor, deepColor), start = root, end = tip),
+  )
+
+  // Faceted inner diagonal crystal glint polygon
+  val innerPt = Offset(root.x + dx * 0.58f, root.y + dy * 0.58f)
+  val glint = Path().apply {
+    moveTo(midPt.x, midPt.y)
+    lineTo(leftWing.x * 0.65f + midPt.x * 0.35f, leftWing.y * 0.65f + midPt.y * 0.35f)
+    lineTo(innerPt.x, innerPt.y)
+    close()
+  }
+  drawPath(glint, Color.White.copy(alpha = 0.48f))
+
+  // Crisp white crystalline edge & central bevel ridge
+  val outline = Path().apply {
+    moveTo(root.x, root.y)
+    lineTo(leftWing.x, leftWing.y)
+    lineTo(tip.x, tip.y)
+    lineTo(rightWing.x, rightWing.y)
+    close()
+  }
+  drawPath(outline, Color.White.copy(alpha = 0.72f), style = Stroke(width = 1.4f, join = StrokeJoin.Miter))
+  drawLine(
+    color = Color.White.copy(alpha = 0.85f),
+    start = root,
+    end = tip,
+    strokeWidth = 1.35f,
+    cap = StrokeCap.Round,
+  )
+}
+
+/** Draws a 3-second Withered obsidian-crimson cracked void square blocking movement & revive. */
+private fun DrawScope.drawWitheredVoidTile(
+  center: Offset,
+  cellW: Float,
+  cellH: Float,
+  phase: Float,
+  remainingFrac: Float,
+  seed: Int,
+) {
+  val tl = Offset(center.x - cellW * 0.5f, center.y - cellH * 0.5f)
+  val alpha = (0.35f + 0.65f * remainingFrac).coerceIn(0.25f, 1f)
+  drawRect(
+    brush = Brush.radialGradient(
+      colors = listOf(
+        Color(0xFF09050C).copy(alpha = 0.92f * alpha),
+        Color(0xFF1F0A14).copy(alpha = 0.86f * alpha),
+        Color(0xFF450A0A).copy(alpha = 0.74f * alpha),
+      ),
+      center = center,
+      radius = cellW * 0.72f,
+    ),
+    topLeft = tl,
+    size = Size(cellW, cellH),
+  )
+  drawRect(
+    color = Color(0xFFDC2626).copy(alpha = 0.80f * alpha),
+    topLeft = tl,
+    size = Size(cellW, cellH),
+    style = Stroke(width = 2.0f),
+  )
+
+  val rng = Random(seed)
+  for (i in 0 until 5) {
+    val ang = rng.nextDouble(0.0, 2.0 * PI)
+    val len = cellW * (0.28f + rng.nextFloat() * 0.22f)
+    val mx = center.x + (cos(ang) * len * 0.45).toFloat()
+    val my = center.y + (sin(ang) * len * 0.45).toFloat()
+    val ex = center.x + (cos(ang + 0.35) * len).toFloat()
+    val ey = center.y + (sin(ang + 0.35) * len).toFloat()
+    val p = Path().apply {
+      moveTo(center.x, center.y)
+      lineTo(mx, my)
+      lineTo(ex, ey)
+    }
+    drawPath(p, Color(0xFFEF4444).copy(alpha = 0.75f * alpha), style = Stroke(width = 1.6f))
+  }
+
+  // Shrinking circular timer arc showing exact 3s decay remaining
+  val ringR = cellW * 0.24f
+  drawArc(
+    color = Color(0xFFFCA5A5).copy(alpha = 0.92f * alpha),
+    startAngle = -90f,
+    sweepAngle = 360f * remainingFrac,
+    useCenter = false,
+    topLeft = Offset(center.x - ringR, center.y - ringR),
+    size = Size(ringR * 2f, ringR * 2f),
+    style = Stroke(width = 2.4f, cap = StrokeCap.Round),
+  )
+  // Dark rising void wisps
+  val wispShift = (phase / (2f * PI.toFloat())) % 1f
+  drawCircle(
+    color = Color.Black.copy(alpha = 0.75f * (1f - wispShift) * alpha),
+    radius = cellW * 0.08f,
+    center = Offset(center.x + sin(phase * 3f) * cellW * 0.14f, center.y - wispShift * cellH * 0.36f),
+  )
 }
 
 /** Draws the 5x5 range-2 electromagnetic containment field around the active Unstable Orb. */
@@ -786,7 +1353,6 @@ private fun DrawScope.drawEnergyOrbCore(
 ) {
   val pulse = 1f + sin(phase * 4f) * 0.12f
   val r = cellW * (0.58f + (tetherCount.coerceAtMost(6) * 0.025f)) * pulse
-  // Outer plasma corona
   drawCircle(
     brush = Brush.radialGradient(
       colors = listOf(
@@ -802,7 +1368,6 @@ private fun DrawScope.drawEnergyOrbCore(
     radius = r * 1.60f,
     center = center,
   )
-  // Counter-rotating electric orbital arcs
   val orbitSize = Size(r * 1.52f, r * 1.52f)
   val orbitTL = Offset(center.x - r * 0.76f, center.y - r * 0.76f)
   val spinDeg = (phase * 180f / PI.toFloat()) * 1.9f
@@ -826,7 +1391,6 @@ private fun DrawScope.drawEnergyOrbCore(
       style = Stroke(width = 2.1f, cap = StrokeCap.Round),
     )
   }
-  // Surface corona bolts
   for (s in 0 until 6) {
     val ang = phase * 3.4f + s * (PI.toFloat() / 3f)
     val p1 = Offset(center.x + cos(ang) * r * 0.38f, center.y + sin(ang) * r * 0.38f)
@@ -868,7 +1432,6 @@ private fun DrawScope.drawLightningTendril(
   drawPath(mainPath, midColor.copy(alpha = alpha * 0.96f), style = Stroke(width = cellW * 0.088f, cap = StrokeCap.Round, join = StrokeJoin.Miter))
   drawPath(mainPath, Color.White.copy(alpha = alpha), style = Stroke(width = cellW * 0.034f, cap = StrokeCap.Round, join = StrokeJoin.Miter))
 
-  // Secondary clinging sub-tendril fork
   val forkStartT = 0.36f
   val fx = start.x + dx * forkStartT
   val fy = start.y + dy * forkStartT
@@ -882,7 +1445,6 @@ private fun DrawScope.drawLightningTendril(
   drawPath(forkPath, Color(0xFFFDE047).copy(alpha = alpha * 0.74f), style = Stroke(width = cellW * 0.044f, cap = StrokeCap.Round, join = StrokeJoin.Miter))
 }
 
-/** Draws an organic, irregular rough Scourge fire tile with randomized asymmetric flame tongues and scorched cracks. */
 private fun DrawScope.drawIrregularScourgeTile(
   center: Offset,
   cellW: Float,
@@ -898,7 +1460,6 @@ private fun DrawScope.drawIrregularScourgeTile(
   val offY = (rng.nextFloat() - 0.5f) * cellH * 0.16f
   val heatCenter = Offset(center.x + offX, center.y + offY)
 
-  // Irregular overflowing magma blotch
   drawCircle(
     brush = Brush.radialGradient(
       colors = listOf(
@@ -913,63 +1474,4 @@ private fun DrawScope.drawIrregularScourgeTile(
     radius = baseR * 1.18f,
     center = heatCenter,
   )
-
-  // Irregular rough scorched floor cracks (randomized angles, lengths, kinks)
-  val crackCount = 3 + rng.nextInt(3)
-  repeat(crackCount) {
-    val ang = rng.nextDouble(0.0, 2.0 * PI)
-    val len1 = cellW * (0.16f + rng.nextFloat() * 0.18f)
-    val len2 = len1 + cellW * (0.18f + rng.nextFloat() * 0.28f)
-    val bend = (rng.nextFloat() - 0.5f) * 0.7f
-    val mx = heatCenter.x + (cos(ang) * len1).toFloat()
-    val my = heatCenter.y + (sin(ang) * len1).toFloat()
-    val ex = heatCenter.x + (cos(ang + bend) * len2).toFloat()
-    val ey = heatCenter.y + (sin(ang + bend) * len2).toFloat()
-    val crack = Path().apply {
-      moveTo(heatCenter.x, heatCenter.y)
-      lineTo(mx, my)
-      lineTo(ex, ey)
-    }
-    drawPath(crack, Color(0xFF450A0A).copy(alpha = 0.85f * intensity), style = Stroke(width = 4.5f, cap = StrokeCap.Butt))
-    drawPath(crack, Color(0xFFFACC15).copy(alpha = 0.88f * intensity), style = Stroke(width = 1.6f, cap = StrokeCap.Butt))
-  }
-
-  // Asymmetric randomized spiked flame tongues with skewed lean
-  val flameCount = 3 + rng.nextInt(3)
-  repeat(flameCount) { idx ->
-    val fx = center.x + (rng.nextFloat() - 0.5f) * cellW * 0.72f
-    val baseY = center.y + cellH * (0.20f + rng.nextFloat() * 0.22f)
-    val w = cellW * (0.09f + rng.nextFloat() * 0.10f)
-    val lean = (rng.nextFloat() - 0.5f) * cellW * 0.28f
-    val rawH = cellH * (0.28f + rng.nextFloat() * 0.36f)
-    val spikeH = rawH * (0.78f + 0.28f * sin(phase * (4.0f + idx * 0.9f) + idx * 1.7f)) * intensity
-    val flame = Path().apply {
-      moveTo(fx - w, baseY)
-      lineTo(fx + lean * 0.45f - w * 0.25f, baseY - spikeH * 0.65f)
-      lineTo(fx + lean, baseY - spikeH * 1.35f)
-      lineTo(fx + lean * 0.3f + w * 0.35f, baseY - spikeH * 0.5f)
-      lineTo(fx + w, baseY)
-      close()
-    }
-    drawPath(flame, (if (idx % 2 == 0) Color(0xFFDC2626) else Color(0xFFEA580C)).copy(alpha = 0.80f * intensity))
-    drawLine(
-      color = Color(0xFFFEF08A).copy(alpha = 0.90f * intensity),
-      start = Offset(fx, baseY - 1f),
-      end = Offset(fx + lean * 0.7f, baseY - spikeH * 0.92f),
-      strokeWidth = 2.0f,
-      cap = StrokeCap.Round,
-    )
-  }
-
-  // Rising erratic micro-ember specks
-  repeat(3) { e ->
-    val drift = (phase / (2f * PI.toFloat()) + e * 0.33f) % 1f
-    val ex = center.x + (rng.nextFloat() - 0.5f) * cellW * 0.76f + sin(phase * 3f + e) * 3f
-    val ey = center.y + cellH * 0.30f - drift * cellH * 0.85f
-    drawCircle(
-      color = Color(0xFFFDE047).copy(alpha = (1f - drift) * 0.9f * intensity),
-      radius = (1.5f + rng.nextFloat() * 1.8f) * intensity,
-      center = Offset(ex, ey),
-    )
-  }
 }

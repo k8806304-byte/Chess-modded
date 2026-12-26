@@ -70,7 +70,7 @@ fun PieceAbilityRadialMenuOverlay(
   canBishopStraight: Boolean,
   canRookFortitude: Boolean,
   canRookHalf: Boolean,
-  canRookTeleport: Boolean,
+  canRookRevive: Boolean,
   canSplitChess: Boolean,
   canBombardment: Boolean,
   canKingRewrite: Boolean,
@@ -103,7 +103,7 @@ fun PieceAbilityRadialMenuOverlay(
   onCastBishopStraight: () -> Unit,
   onStartRookFortitude: () -> Unit,
   onStartRookHalf: () -> Unit,
-  onStartRookTeleport: () -> Unit,
+  onStartRookRevive: () -> Unit,
   onCastSplitChess: () -> Unit,
   onCastBombardment: () -> Unit,
   onCastKingRewrite: () -> Unit,
@@ -553,8 +553,8 @@ fun PieceAbilityRadialMenuOverlay(
             if (cooldowns.fortitudeCooldown > 0) "CD:${cooldowns.fortitudeCooldown}" else "2L"
           val halfSub =
             if (cooldowns.halfLineCooldown > 0) "CD:${cooldowns.halfLineCooldown}" else "2C"
-          val teleSub =
-            if (cooldowns.rookTeleportCooldown > 0) "CD:${cooldowns.rookTeleportCooldown}" else "Warp"
+          val reviveSub =
+            if (cooldowns.rookReviveCooldown > 0) "CD:${cooldowns.rookReviveCooldown}" else "Rise"
 
           val fortRad = Math.toRadians(-150.0)
           RadialNodeButton(
@@ -592,20 +592,20 @@ fun PieceAbilityRadialMenuOverlay(
               },
           )
 
-          val teleRad = Math.toRadians(90.0)
+          val reviveRad = Math.toRadians(90.0)
           RadialNodeButton(
-            title = "Teleport",
-            subtitle = teleSub,
-            enabled = canRookTeleport,
+            title = "Revive",
+            subtitle = reviveSub,
+            enabled = canRookRevive,
             sizeDp = 46,
             alpha = 0.45f,
-            tag = "rook_skill_teleport",
-            onClick = onStartRookTeleport,
+            tag = "rook_skill_revive",
+            onClick = onStartRookRevive,
             modifier =
               Modifier.offset {
                 IntOffset(
-                  (cos(teleRad) * radiusPx).roundToInt(),
-                  (sin(teleRad) * radiusPx).roundToInt(),
+                  (cos(reviveRad) * radiusPx).roundToInt(),
+                  (sin(reviveRad) * radiusPx).roundToInt(),
                 )
               },
           )

@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.chess.ApotheosisSkill
 import com.example.chess.ArcaneSummonOption
 import com.example.chess.BoardCell
 import com.example.chess.BrilliantMomentRecord
@@ -181,14 +182,16 @@ sealed interface PendingTargeting {
       }
   }
 
-  data class ArcaneRookTeleport(
+  data class ArcaneRookRevive(
     val rookCell: BoardCell,
+    val requiredCount: Int,
+    val selectedTargets: List<BoardCell>,
     val validTargets: Set<BoardCell>,
   ) : PendingTargeting {
     override val candidateCells: Set<BoardCell>
       get() = validTargets
     override val chosenCells: Set<BoardCell>
-      get() = emptySet()
+      get() = selectedTargets.toSet()
   }
 
   data class CustomSkillTarget(
@@ -230,6 +233,13 @@ sealed interface PendingTargeting {
   ) : PendingTargeting {
     override val candidateCells: Set<BoardCell>
       get() = validCells
+    override val chosenCells: Set<BoardCell>
+      get() = emptySet()
+  }
+
+  data object ApotheosisEffortBeam : PendingTargeting {
+    override val candidateCells: Set<BoardCell>
+      get() = emptySet()
     override val chosenCells: Set<BoardCell>
       get() = emptySet()
   }
@@ -378,6 +388,7 @@ class ChessViewModel : ViewModel() {
   private val undoStack = mutableListOf<UndoEntry>()
   private var clockJob: Job? = null
   private var outpostJob: Job? = null
+  private var witherTickerJob: Job? = null
   private var kingTapStreakCell: BoardCell? = null
   private var kingTapStreakCount: Int = 0
   private var brilliantEventSeq: Long = 0L
@@ -750,12 +761,28 @@ class ChessViewModel : ViewModel() {
         }
       }
 
-      is PendingTargeting.ArcaneRookTeleport -> {
+      is PendingTargeting.ArcaneRookRevive -> {
+        if (cell in targeting.selectedTargets) {
+          _uiState.update {
+            it.copy(
+              pendingTargeting =
+                targeting.copy(selectedTargets = targeting.selectedTargets.filterNot { c -> c == cell })
+            )
+          }
+          return
+        }
         if (cell !in targeting.validTargets) return
-        val updated =
-          MultiplayerChessEngine.executeRookTeleport(snap, targeting.rookCell, cell)
-        if (updated != null) {
-          commitAbilitySnapshot(state, updated)
+        val nextSelected = targeting.selectedTargets + cell
+        if (nextSelected.size >= targeting.requiredCount) {
+          val updated =
+            MultiplayerChessEngine.executeRookRevive(snap, targeting.rookCell, nextSelected)
+          if (updated != null) {
+            commitAbilitySnapshot(state, updated)
+          }
+        } else {
+          _uiState.update {
+            it.copy(pendingTargeting = targeting.copy(selectedTargets = nextSelected))
+          }
         }
       }
 
@@ -826,11 +853,13 @@ class ChessViewModel : ViewModel() {
         val updated =
           when (targeting.skill) {
             JuggernautSkill.UNSTABLE_ORB -> JuggernautEngine.executeUnstableOrb(snap, cell)
-            JuggernautSkill.HELL_PATH -> JuggernautEngine.executeHellPath(snap, cell)
+            JuggernautSkill.EATER -> JuggernautEngine.executeEater(snap, cell)
             JuggernautSkill.ILLUSIONARY_BEAM -> JuggernautEngine.executeIllusionaryBeam(snap, cell)
           }
         if (updated != null) commitAbilitySnapshot(state, updated)
       }
+
+      is PendingTargeting.ApotheosisEffortBeam -> Unit
     }
   }
 
@@ -1206,13 +1235,14 @@ class ChessViewModel : ViewModel() {
     }
   }
 
-  fun startRookTeleport() {
+  fun startRookRevive() {
     val state = _uiState.value
     val snap = state.multiSnapshot
     val rookCell = state.abilityMenuCell ?: return
-    if (!MultiplayerChessEngine.canUseRookTeleport(snap, rookCell)) return
-    val targets = MultiplayerChessEngine.rookTeleportTargets(snap, rookCell).toSet()
-    if (targets.isEmpty()) return
+    if (!MultiplayerChessEngine.canUseRookRevive(snap, rookCell)) return
+    val targets = MultiplayerChessEngine.rookReviveTargets(snap, rookCell).toSet()
+    val reqCount = MultiplayerChessEngine.rookReviveRequiredCount(snap, rookCell)
+    if (targets.isEmpty() || reqCount <= 0) return
 
     _uiState.update {
       it.copy(
@@ -1221,8 +1251,10 @@ class ChessViewModel : ViewModel() {
         selectedCell = null,
         legalMovesForSelection = emptyList(),
         pendingTargeting =
-          PendingTargeting.ArcaneRookTeleport(
+          PendingTargeting.ArcaneRookRevive(
             rookCell = rookCell,
+            requiredCount = reqCount,
+            selectedTargets = emptyList(),
             validTargets = targets,
           ),
       )
@@ -1326,6 +1358,7 @@ class ChessViewModel : ViewModel() {
         showMatchOverview = if (updated.isTerminal) true else it.showMatchOverview,
       )
     }
+    ensureWitherTickerRunning()
   }
 
   fun selectPromotion(pieceType: PieceType) {
@@ -1472,6 +1505,7 @@ class ChessViewModel : ViewModel() {
     }
 
     ensureClockRunning()
+    ensureWitherTickerRunning()
   }
 
   fun startJuggernautSkill(skill: JuggernautSkill) {
@@ -1486,16 +1520,13 @@ class ChessViewModel : ViewModel() {
     val bossCell = JuggernautEngine.findBossCell(snap.board) ?: return
     val validCells = mutableSetOf<BoardCell>()
     when (skill) {
-      JuggernautSkill.UNSTABLE_ORB -> {
+      JuggernautSkill.UNSTABLE_ORB,
+      JuggernautSkill.EATER -> {
         for (r in 0 until JuggernautEngine.BOARD_SIZE) {
           for (c in 0 until JuggernautEngine.BOARD_SIZE) {
             validCells.add(BoardCell(r, c))
           }
         }
-      }
-      JuggernautSkill.HELL_PATH -> {
-        validCells.addAll(JuggernautEngine.hellPathSelectableCells(snap, bossCell))
-        if (validCells.isEmpty()) return
       }
       JuggernautSkill.ILLUSIONARY_BEAM -> {
         for (r in 0 until JuggernautEngine.BOARD_SIZE) {
@@ -1516,6 +1547,55 @@ class ChessViewModel : ViewModel() {
         pendingTargeting = PendingTargeting.JuggernautSkillTarget(skill = skill, validCells = validCells),
       )
     }
+  }
+
+  fun triggerApotheosisSkill(skill: ApotheosisSkill) {
+    val state = _uiState.value
+    val snap = state.multiSnapshot
+    if (!JuggernautEngine.canUseApotheosisSkill(snap, skill) || state.isPaused) return
+    when (skill) {
+      ApotheosisSkill.DAMNED -> {
+        val updated = JuggernautEngine.executeDamned(snap) ?: return
+        commitAbilitySnapshot(state, updated)
+      }
+      ApotheosisSkill.EFFORT -> {
+        _uiState.update {
+          it.copy(
+            selectedCell = null,
+            legalMovesForSelection = emptyList(),
+            isCarriageUnloadRange = false,
+            carriageUnloadIndex = 0,
+            abilityMenuCell = null,
+            pendingTargeting = PendingTargeting.ApotheosisEffortBeam,
+          )
+        }
+      }
+      ApotheosisSkill.LOCKED -> Unit
+    }
+  }
+
+  fun onEffortBeamTick(hitCells: List<BoardCell>, beamEndXNorm: Float, beamEndYNorm: Float) {
+    val state = _uiState.value
+    val snap = state.multiSnapshot
+    if (state.isPaused || snap.isTerminal) return
+    val updated = JuggernautEngine.applyEffortBeamTick(snap, hitCells, beamEndXNorm, beamEndYNorm)
+    val nextMaterial = ChessEngine.materialSummary(updated.board)
+    _uiState.update {
+      it.copy(
+        multiSnapshot = updated,
+        materialSummary = nextMaterial,
+        movePulseId = it.movePulseId + 1L,
+        showMatchOverview = if (updated.isTerminal) true else it.showMatchOverview,
+      )
+    }
+  }
+
+  fun onEffortBeamFinish() {
+    val state = _uiState.value
+    val snap = state.multiSnapshot
+    if (snap.gameMode != GameMode.JUGGERNAUT) return
+    val finished = JuggernautEngine.finishEffortBeam(snap)
+    commitAbilitySnapshot(state, finished)
   }
 
   fun toggleMedievalRecruitMenu(color: PieceColor) = Unit
@@ -1553,6 +1633,7 @@ class ChessViewModel : ViewModel() {
     }
     ensureClockRunning()
     ensureOutpostTickerRunning()
+    ensureWitherTickerRunning()
   }
 
   fun dismissBrilliantVideo() {
@@ -1591,6 +1672,7 @@ class ChessViewModel : ViewModel() {
     _uiState.update { it.copy(isPaused = !it.isPaused) }
     ensureClockRunning()
     ensureOutpostTickerRunning()
+    ensureWitherTickerRunning()
   }
 
   fun setShowNewGameSheet(show: Boolean) {
@@ -1606,9 +1688,10 @@ class ChessViewModel : ViewModel() {
   ) {
     clockJob?.cancel()
     outpostJob?.cancel()
+    witherTickerJob?.cancel()
     undoStack.clear()
     val effectiveArcane =
-      arcaneMode && gameMode != GameMode.JUGGERNAUT && gameMode != GameMode.CHECKERS
+      (gameMode == GameMode.JUGGERNAUT) || (arcaneMode && gameMode != GameMode.CHECKERS)
     val fresh = MultiplayerChessEngine.initialSnapshot(gameMode, arcaneMode = effectiveArcane)
     val initialTimes =
       if (timeControl == TimeControlOption.CASUAL) emptyMap()
@@ -2194,9 +2277,30 @@ class ChessViewModel : ViewModel() {
     outpostJob?.cancel()
   }
 
+  private fun ensureWitherTickerRunning() {
+    witherTickerJob?.cancel()
+    val snap = _uiState.value.multiSnapshot
+    if (snap.witheredUntilMs.isEmpty() || snap.isTerminal) return
+    witherTickerJob =
+      viewModelScope.launch {
+        while (true) {
+          val cur = _uiState.value.multiSnapshot
+          if (cur.witheredUntilMs.isEmpty() || cur.isTerminal) break
+          val now = System.currentTimeMillis()
+          val pruned = JuggernautEngine.pruneExpiredWithered(cur, now)
+          if (pruned !== cur) {
+            _uiState.update { it.copy(multiSnapshot = pruned) }
+          }
+          if (pruned.witheredUntilMs.isEmpty()) break
+          delay(120L)
+        }
+      }
+  }
+
   override fun onCleared() {
     super.onCleared()
     clockJob?.cancel()
     outpostJob?.cancel()
+    witherTickerJob?.cancel()
   }
 }

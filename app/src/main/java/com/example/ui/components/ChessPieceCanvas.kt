@@ -125,10 +125,10 @@ fun DrawScope.drawChessPiece(
       PieceType.CHECKER_MAN -> drawCheckerMan(fill, stroke, detail, strokeStyle)
       PieceType.CHECKER_KING -> drawCheckerKing(fill, stroke, strokeStyle, detailStroke, alpha)
       PieceType.JUGGERNAUT -> {
-        val (wFill, wStroke, wDetail) = pieceColorsFor(PieceColor.WHITE)
-        val kf = (if (grayscale) wFill.toDesaturatedGray() else wFill).copy(alpha = alpha)
-        val ks = (if (grayscale) wStroke.toDesaturatedGray() else wStroke).copy(alpha = alpha)
-        val kd = (if (grayscale) wDetail.toDesaturatedGray() else wDetail).copy(alpha = alpha)
+        val (bFill, bStroke, bDetail) = pieceColorsFor(PieceColor.BLACK)
+        val kf = (if (grayscale) bFill.toDesaturatedGray() else bFill).copy(alpha = alpha)
+        val ks = (if (grayscale) bStroke.toDesaturatedGray() else bStroke).copy(alpha = alpha)
+        val kd = (if (grayscale) bDetail.toDesaturatedGray() else bDetail).copy(alpha = alpha)
         drawKing(kf, ks, kd, strokeStyle, detailStroke)
       }
       PieceType.CUSTOM -> drawCustomFallback(fill, stroke, detail, strokeStyle, detailStroke, alpha)

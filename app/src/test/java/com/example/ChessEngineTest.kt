@@ -166,8 +166,21 @@ class ChessEngineTest {
     assertFalse(BoardCell(1, 5) in bossMoves) // No diagonal Rook move
     assertFalse(BoardCell(1, 3) in bossMoves)
 
-    // Hit 4 more times -> HP reaches 0 -> White wins!
+    assertTrue(snap.arcaneMode)
+
+    // Hit 4 more times -> Phase 1 defeated (5->0) -> transitions in-place to Phase 2 (Apotheosis, 3 HP), game continues!
     repeat(4) {
+      snap = snap.copy(turn = PieceColor.WHITE)
+      val hit = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 4)).first { it.to == bossStart }
+      snap = MultiplayerChessEngine.applyMove(snap, hit)
+    }
+    assertNull(snap.winner)
+    assertEquals(2, snap.juggernautPhase)
+    assertEquals(PieceType.JUGGERNAUT, snap.board[0][4]?.type)
+    assertEquals(3, snap.cellMeta[bossStart]?.hp)
+
+    // Hit 3 more times in Phase 2 -> HP reaches 0 -> White wins!
+    repeat(3) {
       snap = snap.copy(turn = PieceColor.WHITE)
       val hit = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 4)).first { it.to == bossStart }
       snap = MultiplayerChessEngine.applyMove(snap, hit)
@@ -181,6 +194,7 @@ class ChessEngineTest {
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[7][4] = Piece(PieceColor.WHITE, PieceType.KING)
     grid[2][3] = Piece(PieceColor.WHITE, PieceType.PAWN) // dist from (3,3) = 1 (inside range 2)
     grid[5][5] = Piece(PieceColor.WHITE, PieceType.ROOK) // dist from (3,3) = 2 (edge of range 2)
     grid[6][6] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // dist from (3,3) = 3 (OUTSIDE debuffed range 2)
@@ -229,34 +243,63 @@ class ChessEngineTest {
   }
 
   @Test
-  fun juggernautPhase1_hellPath_chargesMax5Cells_crushesFinalBlocker_andLeaves4TurnFire() {
+  fun juggernautPhase1_eater_devoursRange2_sparesKing_andWithersFor3Seconds() {
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
-    grid[0][0] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
-    grid[4][3] = Piece(PieceColor.WHITE, PieceType.ROOK)
-    grid[5][5] = Piece(PieceColor.WHITE, PieceType.PAWN) // sits strictly at intended final cell (5,5)
+    grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[7][4] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    grid[4][4] = Piece(PieceColor.WHITE, PieceType.PAWN)   // dist 0 from (4,4) -> devoured & Withered
+    grid[2][2] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // dist 2 from (4,4) -> devoured & Withered
+    grid[3][3] = Piece(PieceColor.WHITE, PieceType.BISHOP) // dist 1 from (4,4), has secondLife -> shield broken, stays alive
+    grid[5][5] = Piece(PieceColor.WHITE, PieceType.KING)   // White King inside range 2 -> spared!
+    grid[4][1] = Piece(PieceColor.WHITE, PieceType.ROOK)   // dist 3 -> untouched, can test blocked move onto withered (4,4)
     snap =
       snap.copy(
         board = grid.map { it.toList() },
-        cellMeta = mapOf(BoardCell(0, 0) to com.example.chess.PieceMeta(hp = 5)),
+        cellMeta =
+          mapOf(
+            BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 5),
+            BoardCell(3, 3) to com.example.chess.PieceMeta(secondLife = true),
+          ),
         turn = PieceColor.BLACK,
       )
 
-    // Targeting (5,5) crushes the blocking pawn strictly at intended final position
-    val afterHell = com.example.chess.JuggernautEngine.executeHellPath(snap, BoardCell(5, 5))!!
-    assertEquals(PieceType.JUGGERNAUT, afterHell.board[5][5]?.type)
-    assertEquals(BoardCell(5, 5), afterHell.lastHellPathVfx?.crushedCell)
-    assertNull(afterHell.board[0][0])
-    assertTrue((afterHell.scourgeFireTurns[BoardCell(0, 0)] ?: 0) > 0)
-    assertTrue((afterHell.scourgeFireTurns[BoardCell(3, 3)] ?: 0) > 0)
-    assertTrue((afterHell.scourgeFireTurns[BoardCell(4, 4)] ?: 0) > 0)
+    val t0 = 10_000L
+    val afterEater = com.example.chess.JuggernautEngine.executeEater(snap, BoardCell(4, 4), nowMs = t0)!!
+    assertNull(afterEater.board[4][4])
+    assertNull(afterEater.board[2][2])
+    assertEquals(PieceType.BISHOP, afterEater.board[3][3]?.type)
+    assertFalse(afterEater.cellMeta[BoardCell(3, 3)]?.secondLife == true)
+    assertEquals(PieceType.KING, afterEater.board[5][5]?.type)
+    assertEquals(BoardCell(4, 4), afterEater.lastEaterVfx?.orbCell)
+    assertTrue(com.example.chess.JuggernautEngine.isWithered(afterEater, BoardCell(4, 4), nowMs = t0 + 1500L))
+    assertTrue(com.example.chess.JuggernautEngine.isWithered(afterEater, BoardCell(2, 2), nowMs = t0 + 1500L))
 
-    // White Rook walks onto Scourge fire at (3,3) from (4,3) -> recoils 1 cell back to (4,3)
-    val stepIntoFire =
-      MultiplayerChessEngine.legalMovesFrom(afterHell, BoardCell(4, 3)).first { it.to == BoardCell(3, 3) }
-    val afterRecoil = MultiplayerChessEngine.applyMove(afterHell, stepIntoFire)
-    assertEquals(PieceType.ROOK, afterRecoil.board[4][3]?.type)
-    assertNull(afterRecoil.board[3][3])
+    // Withered cells block movement and Rook Revive while active (nowMs = t0 + 1500L)
+    val rookMovesWhileWithered =
+      MultiplayerChessEngine.legalMovesFrom(afterEater, BoardCell(4, 1), nowMs = t0 + 1500L).map { it.to }
+    assertFalse(BoardCell(4, 4) in rookMovesWhileWithered)
+    assertFalse(MultiplayerChessEngine.canUseRookRevive(afterEater, BoardCell(4, 1), nowMs = t0 + 1500L))
+
+    // After 3 seconds expire -> Withered clears, Rook can move to (4,4) and Revive 2 pieces in Juggernaut!
+    val afterExpire = com.example.chess.JuggernautEngine.pruneExpiredWithered(afterEater, nowMs = t0 + 3001L)
+    assertTrue(afterExpire.witheredUntilMs.isEmpty())
+    val rookMovesAfterExpire =
+      MultiplayerChessEngine.legalMovesFrom(afterExpire, BoardCell(4, 1), nowMs = t0 + 3001L).map { it.to }
+    assertTrue(BoardCell(4, 4) in rookMovesAfterExpire)
+    assertTrue(MultiplayerChessEngine.canUseRookRevive(afterExpire, BoardCell(4, 1), nowMs = t0 + 3001L))
+    assertEquals(2, MultiplayerChessEngine.rookReviveRequiredCount(afterExpire, BoardCell(4, 1), nowMs = t0 + 3001L))
+
+    val afterRevive =
+      MultiplayerChessEngine.executeRookRevive(
+        afterExpire,
+        BoardCell(4, 1),
+        listOf(BoardCell(4, 4), BoardCell(2, 2)),
+        nowMs = t0 + 3001L,
+      )!!
+    assertEquals(PieceType.PAWN, afterRevive.board[4][4]?.type)
+    assertEquals(PieceType.KNIGHT, afterRevive.board[2][2]?.type)
+    assertNotNull(afterRevive.lastRookReviveVfx)
   }
 
   @Test
@@ -264,6 +307,7 @@ class ChessEngineTest {
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[7][0] = Piece(PieceColor.WHITE, PieceType.KING)
     grid[2][3] = Piece(PieceColor.WHITE, PieceType.PAWN)
     grid[2][4] = Piece(PieceColor.WHITE, PieceType.PAWN)
     grid[2][5] = Piece(PieceColor.WHITE, PieceType.PAWN)
@@ -303,11 +347,12 @@ class ChessEngineTest {
   }
 
   @Test
-  fun juggernautUpgrades_orbOverchargeReplacement_hellPathSeismicShove_andScourgeRecoilVfx() {
+  fun juggernautUpgrades_orbOverchargeReplacement_andNoSurvivalCap() {
     // 1. Point-blank Overcharge (dist <= 1 -> stun 4..6) + Orb 5x5 field + clean replacement disconnect
     var snap = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[7][4] = Piece(PieceColor.WHITE, PieceType.KING)
     grid[3][4] = Piece(PieceColor.WHITE, PieceType.PAWN) // dist 1 from (4,4) -> Overcharge 4..6 stun
     grid[6][6] = Piece(PieceColor.WHITE, PieceType.ROOK) // dist 2 from (4,4) -> 2..6 stun
     snap =
@@ -327,33 +372,75 @@ class ChessEngineTest {
     assertEquals(BoardCell(2, 2), afterOrb2.activeOrbCell)
     assertNotNull(afterOrb2.lastOrbDisconnectVfx)
 
-    // 2. Hell Path Seismic Shockwave shoves orthogonally adjacent White piece 1 cell away & emits shovedCells
-    val hpGrid = List(8) { MutableList<Piece?>(8) { null } }
-    hpGrid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
-    hpGrid[3][4] = Piece(PieceColor.WHITE, PieceType.PAWN) // crushed at final destination (3,4)
-    hpGrid[3][5] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // orthogonally adjacent -> shoved to (3,6)!
-    val hpSnap =
-      snap.copy(
-        board = hpGrid.map { it.toList() },
-        cellMeta = mapOf(BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 5)),
+    // 2. Verify there is NO survival turn cap auto-win even after 25+ turns
+    val manyTurnsSnap = afterOrb2.copy(turn = PieceColor.BLACK, juggernautTurnsSurvived = 25)
+    val bossMove = MultiplayerChessEngine.legalMovesFrom(manyTurnsSnap, BoardCell(0, 4)).first()
+    val afterLateMove = MultiplayerChessEngine.applyMove(manyTurnsSnap, bossMove)
+    assertNull(afterLateMove.winner)
+  }
+
+  @Test
+  fun juggernautPhase2_apotheosis_damnedAndEffortBeam_workCorrectly() {
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[0][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[3][2] = Piece(PieceColor.WHITE, PieceType.PAWN)   // row 3 -> eliminated by Damned split
+    grid[4][3] = Piece(PieceColor.WHITE, PieceType.QUEEN)  // row 4 Queen -> spared by Damned split & snipes
+    grid[4][5] = Piece(PieceColor.WHITE, PieceType.KING)   // row 4 King -> spared by Damned split & snipes
+    grid[7][0] = Piece(PieceColor.WHITE, PieceType.ROOK)   // Rook -> spared by Damned snipes
+    grid[6][0] = Piece(PieceColor.WHITE, PieceType.PAWN)   // eligible snipe target
+    grid[6][1] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // eligible snipe target
+    grid[6][2] = Piece(PieceColor.WHITE, PieceType.BISHOP) // eligible snipe target
+    grid[6][6] = Piece(PieceColor.WHITE, PieceType.PAWN)   // eligible snipe target
+    grid[6][7] = Piece(PieceColor.WHITE, PieceType.KNIGHT) // eligible snipe target
+
+    val snap =
+      MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT).copy(
+        board = grid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(0, 4) to com.example.chess.PieceMeta(hp = 3)),
+        juggernautPhase = 2,
         turn = PieceColor.BLACK,
       )
-    val afterHell = com.example.chess.JuggernautEngine.executeHellPath(hpSnap, BoardCell(3, 4))!!
-    assertEquals(PieceType.JUGGERNAUT, afterHell.board[3][4]?.type)
-    assertNull(afterHell.board[3][5])
-    assertEquals(PieceType.KNIGHT, afterHell.board[3][6]?.type)
-    assertEquals(listOf(BoardCell(3, 5) to BoardCell(3, 6)), afterHell.lastHellPathVfx?.shovedCells)
 
-    // 3. Stepping onto Scourge fire emits ScourgeRecoilVfxEvent and bounces back 1 cell
-    val rookGrid = afterHell.board.map { it.toMutableList() }.toMutableList()
-    rookGrid[2][3] = Piece(PieceColor.WHITE, PieceType.ROOK)
-    val fireSnap = afterHell.copy(board = rookGrid.map { it.toList() }, turn = PieceColor.WHITE)
-    val walkIntoFire =
-      MultiplayerChessEngine.legalMovesFrom(fireSnap, BoardCell(2, 3)).first { it.to == BoardCell(2, 4) }
-    val afterRecoil = MultiplayerChessEngine.applyMove(fireSnap, walkIntoFire)
-    assertEquals(PieceType.ROOK, afterRecoil.board[2][3]?.type)
-    assertEquals(BoardCell(2, 4), afterRecoil.lastScourgeRecoilVfx?.fireCell)
-    assertEquals(BoardCell(2, 3), afterRecoil.lastScourgeRecoilVfx?.bouncedToCell)
+    // 1. Damned halves rows 3..4 (eliminating (3,2) Pawn, sparing Queen & King) and fires 2..5 Snipes sparing Q/K/R
+    val afterDamned = com.example.chess.JuggernautEngine.executeDamned(snap, kotlin.random.Random(99))!!
+    assertNull(afterDamned.board[3][2])
+    assertEquals(PieceType.QUEEN, afterDamned.board[4][3]?.type)
+    assertEquals(PieceType.KING, afterDamned.board[4][5]?.type)
+    assertEquals(PieceType.ROOK, afterDamned.board[7][0]?.type)
+    val damnedVfx = afterDamned.lastDamnedVfx!!
+    assertEquals(setOf(3, 4), damnedVfx.splitRows)
+    assertTrue(damnedVfx.strikes.size in 2..5)
+    assertEquals(PieceColor.WHITE, afterDamned.turn)
+
+    // 2. Effort deals 0.25 dmg per 0.5s tick -> 4 ticks eliminate a full-HP target cleanly
+    var effortSnap = snap.copy(turn = PieceColor.BLACK, apotheosisSkillCooldowns = emptyMap())
+    repeat(3) { idx ->
+      effortSnap =
+        com.example.chess.JuggernautEngine.applyEffortBeamTick(
+          effortSnap,
+          listOf(BoardCell(6, 0)),
+          0.1f,
+          0.8f,
+        )
+      val remaining = effortSnap.cellMeta[BoardCell(6, 0)]?.hpFloat ?: 1f
+      assertEquals(1f - 0.25f * (idx + 1), remaining, 0.01f)
+      assertEquals(PieceType.PAWN, effortSnap.board[6][0]?.type)
+    }
+    // 4th tick eliminates the pawn at (6,0)
+    effortSnap =
+      com.example.chess.JuggernautEngine.applyEffortBeamTick(
+        effortSnap,
+        listOf(BoardCell(6, 0)),
+        0.1f,
+        0.8f,
+      )
+    assertNull(effortSnap.board[6][0])
+    val afterFinish = com.example.chess.JuggernautEngine.finishEffortBeam(effortSnap)
+    assertEquals(PieceColor.WHITE, afterFinish.turn)
+    assertEquals(
+      com.example.chess.ApotheosisSkill.EFFORT.cooldown,
+      afterFinish.apotheosisSkillCooldowns[com.example.chess.ApotheosisSkill.EFFORT],
+    )
   }
 
   @Test
@@ -762,7 +849,7 @@ class ChessEngineTest {
   }
 
   @Test
-  fun arcaneRookAbilities_fortitudeHalfLineAndTeleport() {
+  fun arcaneRookAbilities_fortitudeHalfLineAndRevive() {
     val grid = List(8) { MutableList<Piece?>(8) { null } }
     grid[7][4] = Piece(PieceColor.WHITE, PieceType.KING)
     grid[7][0] = Piece(PieceColor.WHITE, PieceType.ROOK)
@@ -791,37 +878,32 @@ class ChessEngineTest {
     assertTrue(snap.cellMeta[BoardCell(6, 5)]?.secondLife == true)
     assertEquals(5, snap.cooldownsAt(BoardCell(7, 0)).fortitudeCooldown)
 
-    // Split Chess hits row 3 & 4 (not 5), while Snipe/Capture against secondLife consumes shield without killing
-    // Check Teleport moves Rook from (7,0) to (5,2) and preserves existing Fortitude CD on the moved Rook
-    snap = MultiplayerChessEngine.executeRookTeleport(snap, BoardCell(7, 0), BoardCell(5, 2))!!
-    assertEquals(Piece(PieceColor.WHITE, PieceType.ROOK), snap.board[5][2])
-    assertNull(snap.board[7][0])
-    assertEquals(4, snap.cooldownsAt(BoardCell(5, 2)).rookTeleportCooldown)
-    assertEquals(5, snap.cooldownsAt(BoardCell(5, 2)).fortitudeCooldown)
+    // 2. Rook moves to (5,0) and casts Half-Line on rows 3..4 (col 2 & col 3)
+    val rookStep = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 0)).first { it.to == BoardCell(5, 0) }
+    snap = MultiplayerChessEngine.applyMove(snap, rookStep)
+    val bKingStep = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(0, 4)).first { it.to == BoardCell(0, 3) }
+    snap = MultiplayerChessEngine.applyMove(snap, bKingStep)
 
-    // Advance 1 round before Half so Rook can use a 3rd ability (Fortitude CD ticks 5 -> 4)
-    val wKingMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 4)).first { it.to == BoardCell(7, 3) }
-    snap = MultiplayerChessEngine.applyMove(snap, wKingMove)
-    val bKingMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(0, 4)).first { it.to == BoardCell(0, 3) }
-    snap = MultiplayerChessEngine.applyMove(snap, bKingMove)
-
-    // Half places thin line between rank 5 & 4 (rows 3 and 4) on max 2 columns (col 2 & col 3)
     snap =
       MultiplayerChessEngine.executeRookHalf(
         snap,
-        BoardCell(5, 2),
+        BoardCell(5, 0),
         listOf(BoardCell(3, 2), BoardCell(4, 3)),
       )!!
     assertEquals(setOf(2, 3), snap.halfBarrierCols)
-    assertEquals(3, snap.cooldownsAt(BoardCell(5, 2)).halfLineCooldown)
+    assertEquals(3, snap.cooldownsAt(BoardCell(5, 0)).halfLineCooldown)
 
-    // White Rook at (5,2) cannot cross row 4 -> row 3 along col 2, so legal moves in col 2 stop at row 4
+    // Rook sliding along rank 5 to (5,2) cannot cross row 4 -> row 3 along col 2
+    val rookSlide = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(5, 0)).first { it.to == BoardCell(5, 2) }
+    snap = MultiplayerChessEngine.applyMove(snap, rookSlide)
+    val bKingSlide = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(0, 3)).first { it.to == BoardCell(0, 2) }
+    snap = MultiplayerChessEngine.applyMove(snap, bKingSlide)
     val rookMoves = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(5, 2))
     assertTrue(rookMoves.any { it.to == BoardCell(4, 2) })
     assertFalse(rookMoves.any { it.to == BoardCell(3, 2) })
     assertFalse(rookMoves.any { it.to == BoardCell(1, 2) })
 
-    // Move White Queen from (5,4) to (5,5) to pass turn to Black, then Black Snipe on White Pawn with secondLife survives!
+    // Move White Queen from (5,4) to (5,5) to pass turn to Black, then Black Snipes White Pawn (secondLife) & White Knight (dies)
     val passMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(5, 4)).first { it.to == BoardCell(5, 5) }
     snap = MultiplayerChessEngine.applyMove(snap, passMove)
     assertEquals(PieceColor.BLACK, snap.turn)
@@ -832,10 +914,23 @@ class ChessEngineTest {
         BoardCell(2, 3),
         listOf(BoardCell(6, 5), BoardCell(6, 1)),
       )!!
-    // White Pawn at (6,5) had secondLife -> survives Snipe, shield consumed! White Knight at (6,1) had no shield -> killed!
+    // White Pawn at (6,5) had secondLife -> survives Snipe, shield consumed! White Knight at (6,1) killed!
     assertEquals(Piece(PieceColor.WHITE, PieceType.PAWN), snap.board[6][5])
     assertFalse(snap.cellMeta[BoardCell(6, 5)]?.secondLife == true)
     assertNull(snap.board[6][1])
+
+    // 3. White Rook Revive revives fallen Knight back into (6,1) with glowing yellow VFX (1 piece max in Arcane mode)
+    val bMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(0, 2)).first { it.to == BoardCell(0, 3) }
+    snap = MultiplayerChessEngine.applyMove(snap, bMove)
+    assertEquals(PieceColor.WHITE, snap.turn)
+    assertTrue(MultiplayerChessEngine.canUseRookRevive(snap, BoardCell(5, 2)))
+    assertEquals(1, MultiplayerChessEngine.rookReviveRequiredCount(snap, BoardCell(5, 2)))
+    assertEquals(listOf(BoardCell(6, 1)), MultiplayerChessEngine.rookReviveTargets(snap, BoardCell(5, 2)))
+
+    snap = MultiplayerChessEngine.executeRookRevive(snap, BoardCell(5, 2), listOf(BoardCell(6, 1)))!!
+    assertEquals(Piece(PieceColor.WHITE, PieceType.KNIGHT), snap.board[6][1])
+    assertEquals(4, snap.cooldownsAt(BoardCell(5, 2)).rookReviveCooldown)
+    assertEquals(listOf(BoardCell(6, 1)), snap.lastRookReviveVfx?.revivedCells)
   }
 
   @Test
@@ -857,17 +952,23 @@ class ChessEngineTest {
       base.copy(
         board = grid.map { it.toList() },
         snapshot2P = base.snapshot2P?.copy(board = grid.map { it.toList() }),
+        deadPieceRecords = mapOf(
+          PieceColor.WHITE to listOf(
+            com.example.chess.DeadPieceRecord(BoardCell(6, 1), Piece(PieceColor.WHITE, PieceType.PAWN)),
+            com.example.chess.DeadPieceRecord(BoardCell(6, 6), Piece(PieceColor.WHITE, PieceType.PAWN)),
+          ),
+        ),
       )
 
-    // 1. Rook A (7,0) teleports to (5,0); Rook B (7,7) remains ready and can teleport to (5,7)
-    snap = MultiplayerChessEngine.executeRookTeleport(snap, BoardCell(7, 0), BoardCell(5, 0))!!
-    assertEquals(4, snap.cooldownsAt(BoardCell(5, 0)).rookTeleportCooldown)
-    assertEquals(0, snap.cooldownsAt(BoardCell(7, 7)).rookTeleportCooldown)
-    assertFalse(MultiplayerChessEngine.canUseRookTeleport(snap, BoardCell(5, 0)))
-    assertTrue(MultiplayerChessEngine.canUseRookTeleport(snap, BoardCell(7, 7)))
+    // 1. Rook A (7,0) casts Revive at (6,1); Rook B (7,7) remains ready and can cast Revive at (6,6)
+    snap = MultiplayerChessEngine.executeRookRevive(snap, BoardCell(7, 0), listOf(BoardCell(6, 1)))!!
+    assertEquals(4, snap.cooldownsAt(BoardCell(7, 0)).rookReviveCooldown)
+    assertEquals(0, snap.cooldownsAt(BoardCell(7, 7)).rookReviveCooldown)
+    assertFalse(MultiplayerChessEngine.canUseRookRevive(snap, BoardCell(7, 0)))
+    assertTrue(MultiplayerChessEngine.canUseRookRevive(snap, BoardCell(7, 7)))
 
-    snap = MultiplayerChessEngine.executeRookTeleport(snap, BoardCell(7, 7), BoardCell(5, 7))!!
-    assertEquals(4, snap.cooldownsAt(BoardCell(5, 7)).rookTeleportCooldown)
+    snap = MultiplayerChessEngine.executeRookRevive(snap, BoardCell(7, 7), listOf(BoardCell(6, 6)))!!
+    assertEquals(4, snap.cooldownsAt(BoardCell(7, 7)).rookReviveCooldown)
 
     // Reset turn ability counter in this fixture to test independent Bishop cooldowns before any move ticks
     snap = snap.copy(abilitiesUsedThisTurn = 0)
@@ -892,25 +993,25 @@ class ChessEngineTest {
       )!!
     assertEquals(3, snap.cooldownsAt(BoardCell(7, 5)).bishopSnipeCooldown)
 
-    // 3. Moving Rook A normally carries its cooldown to destination and does NOT tick on the turn it was cast
-    val rookAMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(5, 0)).first { it.to == BoardCell(4, 0) }
+    // 3. Moving Rook A normally to (5,0) carries its cooldown to destination and does NOT tick on the turn it was cast
+    val rookAMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 0)).first { it.to == BoardCell(5, 0) }
     snap = MultiplayerChessEngine.applyMove(snap, rookAMove)
-    assertEquals(4, snap.cooldownsAt(BoardCell(4, 0)).rookTeleportCooldown)
-    assertEquals(0, snap.cooldownsAt(BoardCell(5, 0)).rookTeleportCooldown)
+    assertEquals(4, snap.cooldownsAt(BoardCell(5, 0)).rookReviveCooldown)
+    assertEquals(0, snap.cooldownsAt(BoardCell(7, 0)).rookReviveCooldown)
     // Rook B and both Bishops still didn't tick yet because they cast this turn
-    assertEquals(4, snap.cooldownsAt(BoardCell(5, 7)).rookTeleportCooldown)
+    assertEquals(4, snap.cooldownsAt(BoardCell(7, 7)).rookReviveCooldown)
     assertEquals(3, snap.cooldownsAt(BoardCell(7, 2)).bishopSnipeCooldown)
     assertEquals(3, snap.cooldownsAt(BoardCell(7, 5)).bishopSnipeCooldown)
 
     // 4. Black moves -> White's cooldowns stay unchanged; then White moves -> all White piece cooldowns tick by 1
     val blackKingMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(0, 4)).first { it.to == BoardCell(0, 3) }
     snap = MultiplayerChessEngine.applyMove(snap, blackKingMove)
-    assertEquals(4, snap.cooldownsAt(BoardCell(4, 0)).rookTeleportCooldown)
+    assertEquals(4, snap.cooldownsAt(BoardCell(5, 0)).rookReviveCooldown)
 
     val whiteKingMove = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 4)).first { it.to == BoardCell(6, 4) }
     snap = MultiplayerChessEngine.applyMove(snap, whiteKingMove)
-    assertEquals(3, snap.cooldownsAt(BoardCell(4, 0)).rookTeleportCooldown)
-    assertEquals(3, snap.cooldownsAt(BoardCell(5, 7)).rookTeleportCooldown)
+    assertEquals(3, snap.cooldownsAt(BoardCell(5, 0)).rookReviveCooldown)
+    assertEquals(3, snap.cooldownsAt(BoardCell(7, 7)).rookReviveCooldown)
     assertEquals(2, snap.cooldownsAt(BoardCell(7, 2)).bishopSnipeCooldown)
     assertEquals(2, snap.cooldownsAt(BoardCell(7, 5)).bishopSnipeCooldown)
 

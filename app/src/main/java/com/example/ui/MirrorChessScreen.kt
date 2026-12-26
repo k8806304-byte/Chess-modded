@@ -209,17 +209,24 @@ fun MirrorChessScreen(
             }
           )
     ) {
+      val isApotheosisCleanUi =
+        uiState.multiSnapshot.gameMode == GameMode.JUGGERNAUT &&
+          uiState.multiSnapshot.juggernautPhase >= 2 &&
+          !uiState.multiSnapshot.isTerminal
+
       Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        MinimalTopBar(
-          uiState = uiState,
-          onCancelTargeting = { viewModel.cancelTargeting() },
-          onTogglePause = { viewModel.togglePause() },
-          onEditCustomBoard = { viewModel.reopenCustomBoardSetup() },
-          onOpenSettings = { viewModel.setShowNewGameSheet(true) },
-        )
+        if (!isApotheosisCleanUi) {
+          MinimalTopBar(
+            uiState = uiState,
+            onCancelTargeting = { viewModel.cancelTargeting() },
+            onTogglePause = { viewModel.togglePause() },
+            onEditCustomBoard = { viewModel.reopenCustomBoardSetup() },
+            onOpenSettings = { viewModel.setShowNewGameSheet(true) },
+          )
+        }
 
         AnimatedVisibility(
           visible = uiState.multiSnapshot.isTerminal,
@@ -242,6 +249,7 @@ fun MirrorChessScreen(
             TwoPlayerBoardArea(
               uiState = uiState,
               viewModel = viewModel,
+              isApotheosisCleanUi = isApotheosisCleanUi,
               customDragHoverCell = customDragHoverCell,
               onBoardGridBoundsChanged = { boardGridBoundsInRoot = it },
               onStartCustomDrag = { model, posInRoot ->
@@ -275,6 +283,28 @@ fun MirrorChessScreen(
               modifier = Modifier.weight(1f),
             )
           }
+        }
+      }
+
+      // Phase 2 Apotheosis clean battlefield: only small X button in the top corner remains
+      if (isApotheosisCleanUi) {
+        IconButton(
+          onClick = {
+            if (uiState.pendingTargeting != null) viewModel.cancelTargeting()
+            else viewModel.setShowNewGameSheet(true)
+          },
+          modifier =
+            Modifier.align(Alignment.TopEnd)
+              .minimumInteractiveComponentSize()
+              .zIndex(20f)
+              .testTag("apotheosis_exit_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = stringResource(R.string.cancel),
+            tint = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.size(18.dp),
+          )
         }
       }
 
@@ -675,6 +705,7 @@ private fun MinimalTopBar(
 private fun TwoPlayerBoardArea(
   uiState: ChessUiState,
   viewModel: ChessViewModel,
+  isApotheosisCleanUi: Boolean,
   customDragHoverCell: BoardCell?,
   onBoardGridBoundsChanged: (Rect) -> Unit,
   onStartCustomDrag: (CustomPieceModel, Offset) -> Unit,
@@ -693,7 +724,7 @@ private fun TwoPlayerBoardArea(
 
   Column(
     modifier = modifier.fillMaxSize(),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
+    verticalArrangement = if (isApotheosisCleanUi) Arrangement.Center else Arrangement.spacedBy(10.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     if (isCustomizing) {
@@ -711,13 +742,12 @@ private fun TwoPlayerBoardArea(
         onEndDrag = onEndCustomDrag,
         onCancelDrag = onCancelCustomDrag,
       )
-    } else if (snap.gameMode == GameMode.JUGGERNAUT) {
+    } else if (snap.gameMode == GameMode.JUGGERNAUT && !isApotheosisCleanUi) {
       JuggernautBossHudBar(
         uiState = uiState,
-        onSelectSkill = { viewModel.startJuggernautSkill(it) },
         onCancelTarget = { viewModel.cancelTargeting() },
       )
-    } else {
+    } else if (!isApotheosisCleanUi) {
       PlayerHudBar(
         color = PieceColor.BLACK,
         isActiveTurn = !snap.isTerminal && isBlackTurn,
@@ -760,7 +790,7 @@ private fun TwoPlayerBoardArea(
       onCastBishopStraight = { viewModel.castBishopStraight() },
       onStartRookFortitude = { viewModel.startRookFortitude() },
       onStartRookHalf = { viewModel.startRookHalf() },
-      onStartRookTeleport = { viewModel.startRookTeleport() },
+      onStartRookRevive = { viewModel.startRookRevive() },
       onCastSplitChess = { viewModel.castSplitChess() },
       onCastBombardment = { viewModel.castBombardment() },
       onCastKingRewrite = { viewModel.castKingRewrite() },
@@ -770,6 +800,10 @@ private fun TwoPlayerBoardArea(
       onStartRogueAnnihilate = { viewModel.startRogueAnnihilate() },
       onCastRogueTakeover = { viewModel.castRogueTakeover() },
       onStartRogueHurl = { viewModel.startRogueHurl() },
+      onSelectJuggernautSkill = { viewModel.startJuggernautSkill(it) },
+      onSelectApotheosisSkill = { viewModel.triggerApotheosisSkill(it) },
+      onEffortBeamTick = { hits, xN, yN -> viewModel.onEffortBeamTick(hits, xN, yN) },
+      onEffortBeamFinish = { viewModel.onEffortBeamFinish() },
       onDismissAbilityMenu = { viewModel.dismissAbilityMenu() },
       customModelsById = customModelsById,
       ownedAbilitiesById = ownedAbilitiesById,
@@ -805,7 +839,7 @@ private fun TwoPlayerBoardArea(
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
       }
-    } else {
+    } else if (!isApotheosisCleanUi) {
       PlayerHudBar(
         color = PieceColor.WHITE,
         isActiveTurn = !snap.isTerminal && !isBlackTurn,
@@ -1021,7 +1055,6 @@ private fun CustomPiecesDragTray(
 @Composable
 private fun JuggernautBossHudBar(
   uiState: ChessUiState,
-  onSelectSkill: (JuggernautSkill) -> Unit,
   onCancelTarget: () -> Unit,
 ) {
   val snap = uiState.multiSnapshot
@@ -1030,10 +1063,8 @@ private fun JuggernautBossHudBar(
   val isBossTurn = !snap.isTerminal && snap.turn == PieceColor.BLACK
   val activeSkill = (uiState.pendingTargeting as? PendingTargeting.JuggernautSkillTarget)?.skill
   val tetherCount = if (snap.activeOrbCell != null) snap.orbTetheredCells.size else 0
-  val fireCount = snap.scourgeFireTurns.size
+  val witheredCount = snap.witheredUntilMs.size
   val illusionCount = snap.cellMeta.values.count { it.isIllusion }
-  val survivalFraction =
-    (snap.juggernautTurnsSurvived.toFloat() / JuggernautEngine.SURVIVAL_TARGET_TURNS.toFloat()).coerceIn(0f, 1f)
 
   Surface(
     shape = RoundedCornerShape(16.dp),
@@ -1052,7 +1083,7 @@ private fun JuggernautBossHudBar(
         )
         .testTag("juggernaut_hud_bar"),
   ) {
-    Column(
+    Row(
       modifier =
         Modifier.fillMaxWidth()
           .background(
@@ -1060,275 +1091,138 @@ private fun JuggernautBossHudBar(
               listOf(Color(0xFF1D1631), Color(0xFF120E1D))
             )
           )
-          .padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(7.dp),
+          .padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = "JUGGERNAUT",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Black,
-            color = Color(0xFFF3E8FF),
-            letterSpacing = 0.9.sp,
-          )
-          // 5 circular HP pips matching the boss piece's 5-arc ring
-          Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            for (i in 0 until JuggernautEngine.BOSS_MAX_HP) {
-              val active = i < bossHp
-              Box(
-                modifier =
-                  Modifier.size(8.dp)
-                    .clip(CircleShape)
-                    .background(
-                      if (active) {
-                        if (bossHp <= 2) Color(0xFFFF1744) else Color(0xFFEF4444)
-                      } else {
-                        Color(0xFF334155)
-                      }
-                    )
-                    .border(
-                      width = 0.8.dp,
-                      color = if (active) Color(0xFFFECACA) else Color(0xFF475569),
-                      shape = CircleShape,
-                    )
-              )
-            }
-          }
-          Text(
-            text = "$bossHp/${JuggernautEngine.BOSS_MAX_HP}",
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFFFCA5A5),
-          )
-        }
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          if (tetherCount > 0) {
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = Color(0xFF0E7490).copy(alpha = 0.45f),
-              modifier = Modifier.border(0.8.dp, Color(0xFF38BDF8), RoundedCornerShape(6.dp)),
-            ) {
-              Text(
-                text = "⚡$tetherCount",
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFBAE6FD),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-              )
-            }
-          }
-          if (fireCount > 0) {
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = Color(0xFF9A3412).copy(alpha = 0.55f),
-              modifier = Modifier.border(0.8.dp, Color(0xFFFB923C), RoundedCornerShape(6.dp)),
-            ) {
-              Text(
-                text = "🔥$fireCount",
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFFED7AA),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-              )
-            }
-          }
-          if (illusionCount > 0) {
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = Color(0xFF6B21A8).copy(alpha = 0.55f),
-              modifier = Modifier.border(0.8.dp, Color(0xFFE879F9), RoundedCornerShape(6.dp)),
-            ) {
-              Text(
-                text = "✦$illusionCount",
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFF5D0FE),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-              )
-            }
-          }
-          Text(
-            text = "Turn ${snap.juggernautTurnsSurvived}/${JuggernautEngine.SURVIVAL_TARGET_TURNS}",
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isBossTurn) Color(0xFF67E8F9) else Color(0xFF94A3B8),
-          )
-          if (activeSkill != null) {
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = Color(0xFF7F1D1D),
+        Text(
+          text = "JUGGERNAUT",
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Black,
+          color = Color(0xFFF3E8FF),
+          letterSpacing = 0.9.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+          for (i in 0 until JuggernautEngine.BOSS_MAX_HP) {
+            val active = i < bossHp
+            Box(
               modifier =
-                Modifier.minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(8.dp))
-                  .clickable(onClick = onCancelTarget)
-                  .testTag("juggernaut_cancel_skill"),
-            ) {
-              Text(
-                text = "Cancel",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-              )
-            }
+                Modifier.size(8.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (active) {
+                      if (bossHp <= 2) Color(0xFFFF1744) else Color(0xFFEF4444)
+                    } else {
+                      Color(0xFF334155)
+                    }
+                  )
+                  .border(
+                    width = 0.8.dp,
+                    color = if (active) Color(0xFFFECACA) else Color(0xFF475569),
+                    shape = CircleShape,
+                  )
+            )
           }
         }
-      }
-
-      // Boss turn survival progress bar
-      Box(
-        modifier =
-          Modifier.fillMaxWidth()
-            .height(3.5.dp)
-            .clip(RoundedCornerShape(2.dp))
-            .background(Color(0xFF1E1B2E))
-      ) {
-        Box(
-          modifier =
-            Modifier.fillMaxWidth(survivalFraction)
-              .height(3.5.dp)
-              .background(
-                Brush.horizontalGradient(
-                  listOf(Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF38BDF8))
-                )
-              )
+        Text(
+          text = "$bossHp/${JuggernautEngine.BOSS_MAX_HP}",
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFFFCA5A5),
         )
       }
 
       Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
       ) {
-        JuggernautSkill.entries.forEach { skill ->
-          val cd = snap.juggernautSkillCooldowns[skill] ?: 0
-          val canCast = JuggernautEngine.canUseSkill(snap, skill)
-          val isSelected = activeSkill == skill
-          val accentColor =
-            when (skill) {
-              JuggernautSkill.UNSTABLE_ORB -> Color(0xFF22D3EE)
-              JuggernautSkill.HELL_PATH -> Color(0xFFFB923C)
-              JuggernautSkill.ILLUSIONARY_BEAM -> Color(0xFFC084FC)
-            }
-          val skillIcon =
-            when (skill) {
-              JuggernautSkill.UNSTABLE_ORB -> Icons.Rounded.Bolt
-              JuggernautSkill.HELL_PATH -> Icons.Rounded.LocalFireDepartment
-              JuggernautSkill.ILLUSIONARY_BEAM -> Icons.Rounded.AutoAwesome
-            }
-          val specTag =
-            when (skill) {
-              JuggernautSkill.UNSTABLE_ORB -> "R2 • 2-6 Stun"
-              JuggernautSkill.HELL_PATH -> "5-Cell Crush"
-              JuggernautSkill.ILLUSIONARY_BEAM -> "3×3 Beam"
-            }
-          val cdFill =
-            if (cd <= 0) 1f else (1f - cd.toFloat() / skill.cooldown.toFloat()).coerceIn(0.1f, 1f)
-
+        if (tetherCount > 0) {
           Surface(
-            shape = RoundedCornerShape(11.dp),
-            color =
-              when {
-                isSelected -> accentColor.copy(alpha = 0.26f)
-                canCast -> Color(0xFF231C38)
-                else -> Color(0xFF151221)
-              },
-            modifier =
-              Modifier.weight(1f)
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(11.dp))
-                .border(
-                  width = if (isSelected) 1.8.dp else 1.dp,
-                  color =
-                    when {
-                      isSelected -> accentColor
-                      canCast -> accentColor.copy(alpha = 0.65f)
-                      else -> Color(0xFF334155)
-                    },
-                  shape = RoundedCornerShape(11.dp),
-                )
-                .clickable(enabled = canCast) { onSelectSkill(skill) }
-                .testTag("juggernaut_skill_${skill.name.lowercase()}"),
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xFF0E7490).copy(alpha = 0.45f),
+            modifier = Modifier.border(0.8.dp, Color(0xFF38BDF8), RoundedCornerShape(6.dp)),
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-              ) {
-                Icon(
-                  imageVector = skillIcon,
-                  contentDescription = skill.label,
-                  tint = if (canCast || isSelected) accentColor else Color(0xFF64748B),
-                  modifier = Modifier.size(13.dp),
-                )
-                Text(
-                  text = skill.shortLabel,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = if (canCast) Color.White else Color(0xFF64748B),
-                  maxLines = 1,
-                )
-              }
-              Text(
-                text = specTag,
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (canCast) Color(0xFFCBD5E1) else Color(0xFF475569),
-                maxLines = 1,
-              )
-              Text(
-                text =
-                  when {
-                    isSelected -> "Tap tile"
-                    cd > 0 -> "CD $cd"
-                    isBossTurn -> "Ready"
-                    else -> "CD ${skill.cooldown}"
-                  },
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color =
-                  when {
-                    isSelected -> accentColor
-                    cd > 0 -> Color(0xFFFBBF24)
-                    canCast -> accentColor.copy(alpha = 0.92f)
-                    else -> Color(0xFF475569)
-                  },
-                maxLines = 1,
-              )
-              Box(
-                modifier =
-                  Modifier.fillMaxWidth(0.85f)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(Color(0xFF1E293B))
-              ) {
-                Box(
-                  modifier =
-                    Modifier.fillMaxWidth(cdFill)
-                      .height(2.dp)
-                      .background(
-                        if (cd > 0) Color(0xFFFBBF24).copy(alpha = 0.7f)
-                        else if (canCast) accentColor
-                        else Color(0xFF475569)
-                      )
-                )
-              }
-            }
+            Text(
+              text = "⚡$tetherCount",
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFBAE6FD),
+              modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            )
           }
+        }
+        if (witheredCount > 0) {
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xFF7F1D1D).copy(alpha = 0.65f),
+            modifier = Modifier.border(0.8.dp, Color(0xFFEF4444), RoundedCornerShape(6.dp)),
+          ) {
+            Text(
+              text = "☠$witheredCount",
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFFCA5A5),
+              modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+          }
+        }
+        if (illusionCount > 0) {
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xFF6B21A8).copy(alpha = 0.55f),
+            modifier = Modifier.border(0.8.dp, Color(0xFFE879F9), RoundedCornerShape(6.dp)),
+          ) {
+            Text(
+              text = "✦$illusionCount",
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFF5D0FE),
+              modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+          }
+        }
+        if (activeSkill != null) {
+          Text(
+            text = "${activeSkill.shortLabel}: Tap tile",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFFDE047),
+          )
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF7F1D1D),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onCancelTarget)
+                .testTag("juggernaut_cancel_skill"),
+          ) {
+            Text(
+              text = "Cancel",
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color.White,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+        } else if (isBossTurn) {
+          Text(
+            text = "Hold & swipe for skills",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF67E8F9),
+          )
+        } else {
+          Text(
+            text = "Hold White piece: Arcane",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFF94A3B8),
+          )
         }
       }
     }
@@ -1386,7 +1280,7 @@ private fun FourPlayerSquareArea(
       onCastBishopStraight = { viewModel.castBishopStraight() },
       onStartRookFortitude = { viewModel.startRookFortitude() },
       onStartRookHalf = { viewModel.startRookHalf() },
-      onStartRookTeleport = { viewModel.startRookTeleport() },
+      onStartRookRevive = { viewModel.startRookRevive() },
       onCastSplitChess = { viewModel.castSplitChess() },
       onCastBombardment = { viewModel.castBombardment() },
       onCastKingRewrite = { viewModel.castKingRewrite() },

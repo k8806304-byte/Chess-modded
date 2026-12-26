@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -68,12 +69,17 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.chess.AbilityCooldownState
+import com.example.chess.ApotheosisSkill
 import com.example.chess.ArcaneSummonOption
 import com.example.chess.BoardCell
 import com.example.chess.BrilliantMoveEvent
@@ -102,9 +108,12 @@ import com.example.ui.theme.SkyBluePieceFill
 import com.example.viewmodel.BoardViewMode
 import com.example.viewmodel.PendingTargeting
 import com.example.viewmodel.hasAbility
+import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -138,7 +147,7 @@ fun ChessBoard(
   onCastBishopStraight: () -> Unit,
   onStartRookFortitude: () -> Unit,
   onStartRookHalf: () -> Unit,
-  onStartRookTeleport: () -> Unit,
+  onStartRookRevive: () -> Unit,
   onCastSplitChess: () -> Unit,
   onCastBombardment: () -> Unit,
   onCastKingRewrite: () -> Unit,
@@ -148,6 +157,10 @@ fun ChessBoard(
   onStartRogueAnnihilate: () -> Unit = {},
   onCastRogueTakeover: () -> Unit = {},
   onStartRogueHurl: () -> Unit = {},
+  onSelectJuggernautSkill: (JuggernautSkill) -> Unit = {},
+  onSelectApotheosisSkill: (ApotheosisSkill) -> Unit = {},
+  onEffortBeamTick: (List<BoardCell>, Float, Float) -> Unit = { _, _, _ -> },
+  onEffortBeamFinish: () -> Unit = {},
   onDismissAbilityMenu: () -> Unit,
   customModelsById: Map<String, CustomPieceModel> = emptyMap(),
   ownedAbilitiesById: Map<String, CustomAbility> = emptyMap(),
@@ -236,10 +249,19 @@ fun ChessBoard(
   val latestOnCellTap by rememberUpdatedState(onCellTap)
   val latestOnPieceLongHold by rememberUpdatedState(onPieceLongHold)
   val latestOnDragCommit by rememberUpdatedState(onDragMoveCommit)
+  val latestOnSelectJuggernautSkill by rememberUpdatedState(onSelectJuggernautSkill)
+  val latestOnSelectApotheosisSkill by rememberUpdatedState(onSelectApotheosisSkill)
+  val latestOnEffortBeamTick by rememberUpdatedState(onEffortBeamTick)
+  val latestOnEffortBeamFinish by rememberUpdatedState(onEffortBeamFinish)
   val holdScope = rememberCoroutineScope()
 
   var dragStartCell by remember { mutableStateOf<BoardCell?>(null) }
   var dragPointerPx by remember { mutableStateOf<Offset?>(null) }
+  var juggernautSwipeActive by remember { mutableStateOf(false) }
+  var juggernautSwipeOrigin by remember { mutableStateOf(Offset.Zero) }
+  var juggernautSwipePos by remember { mutableStateOf(Offset.Zero) }
+  var juggernautSelectedWedge by remember { mutableStateOf<Int?>(null) }
+  var activeEffortTipNorm by remember { mutableStateOf<Offset?>(null) }
   val takeoverSpinAnim = remember { Animatable(0f) }
   val juggernautShakeAnim = remember { Animatable(0f) }
 
@@ -251,15 +273,19 @@ fun ChessBoard(
   }
 
   LaunchedEffect(
-    snapshot.lastHellPathVfx?.id,
+    snapshot.lastEaterVfx?.id,
     snapshot.lastIllusionaryBeamVfx?.id,
     snapshot.lastJuggernautHitVfx?.id,
+    snapshot.lastDamnedVfx?.id,
+    snapshot.lastEffortTickVfx?.id,
   ) {
     if (
       snapshot.gameMode == GameMode.JUGGERNAUT &&
-        (snapshot.lastHellPathVfx != null ||
+        (snapshot.lastEaterVfx != null ||
           snapshot.lastIllusionaryBeamVfx != null ||
-          snapshot.lastJuggernautHitVfx != null)
+          snapshot.lastJuggernautHitVfx != null ||
+          snapshot.lastDamnedVfx != null ||
+          snapshot.lastEffortTickVfx != null)
     ) {
       juggernautShakeAnim.snapTo(1f)
       juggernautShakeAnim.animateTo(0f, tween(durationMillis = 340, easing = LinearEasing))
@@ -329,9 +355,92 @@ fun ChessBoard(
             .onGloballyPositioned { onBoardGridBoundsChanged?.invoke(it.boundsInRoot()) }
             .pointerInput(innerSidePx, gridSize) {
               val touchSlop = viewConfiguration.touchSlop
+              val swipeThresholdPx = with(density) { 20.dp.toPx() }
               awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val startPos = down.position
+
+                // Effort live 2s drag beam handler (Apotheosis Skill 2)
+                if (latestPendingTargeting is PendingTargeting.ApotheosisEffortBeam) {
+                  var curTip = Offset(
+                    (startPos.x / innerSidePx).coerceIn(0f, 1f),
+                    (startPos.y / innerSidePx).coerceIn(0f, 1f),
+                  )
+                  activeEffortTipNorm = curTip
+                  var finished = false
+
+                  fun computeBeamHitCells(tipNorm: Offset): List<BoardCell> {
+                    val bossCell = JuggernautEngine.findBossCell(latestSnapshot.board) ?: return emptyList()
+                    val bx = (bossCell.col + 0.5f) * squareSidePx
+                    val by = (bossCell.row + 0.5f) * squareSidePx
+                    val tx = tipNorm.x * innerSidePx
+                    val ty = tipNorm.y * innerSidePx
+                    val dx = tx - bx
+                    val dy = ty - by
+                    val segLen = hypot(dx, dy).coerceAtLeast(1f)
+                    val ux = dx / segLen
+                    val uy = dy / segLen
+                    val hits = mutableListOf<BoardCell>()
+                    for (rr in 0 until gridSize) {
+                      for (cc in 0 until gridSize) {
+                        val cx = (cc + 0.5f) * squareSidePx
+                        val cy = (rr + 0.5f) * squareSidePx
+                        val px = cx - bx
+                        val py = cy - by
+                        val proj = px * ux + py * uy
+                        if (proj < -squareSidePx * 0.25f || proj > segLen + squareSidePx * 0.45f) continue
+                        val perp = kotlin.math.abs(px * uy - py * ux)
+                        if (perp <= squareSidePx * 0.68f) {
+                          hits.add(BoardCell(rr, cc))
+                        }
+                      }
+                    }
+                    return hits
+                  }
+
+                  val effortJob = holdScope.launch {
+                    val maxTicks = (JuggernautEngine.EFFORT_DURATION_MS / JuggernautEngine.EFFORT_TICK_INTERVAL_MS).toInt()
+                    for (tick in 0 until maxTicks) {
+                      delay(JuggernautEngine.EFFORT_TICK_INTERVAL_MS)
+                      val tipSnap = activeEffortTipNorm ?: curTip
+                      val hits = computeBeamHitCells(tipSnap)
+                      latestOnEffortBeamTick(hits, tipSnap.x, tipSnap.y)
+                      if (latestSnapshot.isTerminal) break
+                    }
+                    if (!finished) {
+                      finished = true
+                      activeEffortTipNorm = null
+                      latestOnEffortBeamFinish()
+                    }
+                  }
+
+                  try {
+                    while (true) {
+                      val event = awaitPointerEvent()
+                      val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                      if (!change.pressed) {
+                        effortJob.cancel()
+                        if (!finished) {
+                          finished = true
+                          activeEffortTipNorm = null
+                          latestOnEffortBeamFinish()
+                        }
+                        change.consume()
+                        break
+                      }
+                      change.consume()
+                      curTip = Offset(
+                        (change.position.x / innerSidePx).coerceIn(0f, 1f),
+                        (change.position.y / innerSidePx).coerceIn(0f, 1f),
+                      )
+                      activeEffortTipNorm = curTip
+                    }
+                  } finally {
+                    effortJob.cancel()
+                    activeEffortTipNorm = null
+                  }
+                  return@awaitEachGesture
+                }
 
                 fun posToCell(pos: Offset): BoardCell? {
                   val c = (pos.x / squareSidePx).toInt()
@@ -346,6 +455,14 @@ fun ChessBoard(
                 val targetingActive = latestPendingTargeting != null
                 val menuOpen = latestAbilityMenuCell != null
                 val customizing = latestIsCustomizing
+                val isJuggernautBlackTurn =
+                  !customizing &&
+                    !targetingActive &&
+                    !menuOpen &&
+                    !latestSnapshot.isTerminal &&
+                    latestSnapshot.gameMode == GameMode.JUGGERNAUT &&
+                    latestSnapshot.turn == PieceColor.BLACK
+
                 val canDrag =
                   !customizing &&
                     !targetingActive &&
@@ -363,6 +480,7 @@ fun ChessBoard(
                     !menuOpen &&
                     !latestSnapshot.isTerminal &&
                     !startFrozen &&
+                    !isJuggernautBlackTurn &&
                     startPiece != null &&
                     startPiece.color == latestSnapshot.turn &&
                     startPiece.hasAbility(
@@ -373,19 +491,51 @@ fun ChessBoard(
 
                 var dragging = false
                 var longHoldTriggered = false
+                var swipeWheelTriggered = false
+
+                fun resolveWedgeIndex(origin: Offset, cur: Offset): Int? {
+                  val dx = cur.x - origin.x
+                  val dy = cur.y - origin.y
+                  if (hypot(dx, dy) < swipeThresholdPx) return null
+                  val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                  // 3 triangular wedges split at -30°, 90°, -150°:
+                  // 0 = Top (-150°..-30°) | 2 = Bottom-Right (-30°..90°) | 1 = Bottom-Left (else)
+                  return when {
+                    deg >= -150f && deg < -30f -> 0
+                    deg >= -30f && deg < 90f -> 2
+                    else -> 1
+                  }
+                }
 
                 val holdJob =
-                  if (canHoldForAbility) {
-                    holdScope.launch {
-                      delay(1000L)
-                      if (!dragging) {
-                        longHoldTriggered = true
-                        dragStartCell = null
-                        dragPointerPx = null
-                        latestOnPieceLongHold(startCell)
+                  when {
+                    isJuggernautBlackTurn -> {
+                      holdScope.launch {
+                        delay(240L)
+                        if (!dragging) {
+                          swipeWheelTriggered = true
+                          dragStartCell = null
+                          dragPointerPx = null
+                          juggernautSwipeOrigin = startPos
+                          juggernautSwipePos = startPos
+                          juggernautSelectedWedge = null
+                          juggernautSwipeActive = true
+                        }
                       }
                     }
-                  } else null
+                    canHoldForAbility -> {
+                      holdScope.launch {
+                        delay(1000L)
+                        if (!dragging) {
+                          longHoldTriggered = true
+                          dragStartCell = null
+                          dragPointerPx = null
+                          latestOnPieceLongHold(startCell)
+                        }
+                      }
+                    }
+                    else -> null
+                  }
 
                 try {
                   while (true) {
@@ -394,7 +544,33 @@ fun ChessBoard(
 
                     if (!change.pressed) {
                       holdJob?.cancel()
-                      if (longHoldTriggered) {
+                      if (swipeWheelTriggered) {
+                        val pickedWedge = resolveWedgeIndex(startPos, change.position)
+                        juggernautSwipeActive = false
+                        juggernautSelectedWedge = null
+                        change.consume()
+                        if (pickedWedge != null) {
+                          if (latestSnapshot.juggernautPhase >= 2) {
+                            val skill = when (pickedWedge) {
+                              0 -> ApotheosisSkill.DAMNED
+                              1 -> ApotheosisSkill.EFFORT
+                              else -> ApotheosisSkill.LOCKED
+                            }
+                            if (JuggernautEngine.canUseApotheosisSkill(latestSnapshot, skill)) {
+                              latestOnSelectApotheosisSkill(skill)
+                            }
+                          } else {
+                            val skill = when (pickedWedge) {
+                              0 -> JuggernautSkill.UNSTABLE_ORB
+                              1 -> JuggernautSkill.EATER
+                              else -> JuggernautSkill.ILLUSIONARY_BEAM
+                            }
+                            if (JuggernautEngine.canUseSkill(latestSnapshot, skill)) {
+                              latestOnSelectJuggernautSkill(skill)
+                            }
+                          }
+                        }
+                      } else if (longHoldTriggered) {
                         change.consume()
                       } else if (dragging) {
                         val dropCell = posToCell(change.position)
@@ -409,24 +585,32 @@ fun ChessBoard(
                       break
                     }
 
-                    val dist = hypot(change.position.x - startPos.x, change.position.y - startPos.y)
-                    if (!longHoldTriggered && dist > touchSlop) {
-                      holdJob?.cancel()
-                      if (!dragging && canDrag) {
-                        dragging = true
-                        dragStartCell = startCell
-                        dragPointerPx = change.position
-                        latestOnCellTap(startCell)
-                      }
-                    }
-
-                    if (dragging && !longHoldTriggered) {
+                    if (swipeWheelTriggered) {
                       change.consume()
-                      dragPointerPx = change.position
+                      juggernautSwipePos = change.position
+                      juggernautSelectedWedge = resolveWedgeIndex(startPos, change.position)
+                    } else {
+                      val dist = hypot(change.position.x - startPos.x, change.position.y - startPos.y)
+                      if (!longHoldTriggered && dist > touchSlop) {
+                        holdJob?.cancel()
+                        if (!dragging && canDrag) {
+                          dragging = true
+                          dragStartCell = startCell
+                          dragPointerPx = change.position
+                          latestOnCellTap(startCell)
+                        }
+                      }
+
+                      if (dragging && !longHoldTriggered) {
+                        change.consume()
+                        dragPointerPx = change.position
+                      }
                     }
                   }
                 } finally {
                   holdJob?.cancel()
+                  juggernautSwipeActive = false
+                  juggernautSelectedWedge = null
                 }
               }
             }
@@ -520,7 +704,7 @@ fun ChessBoard(
                           val targetColor =
                             when (juggernautTargetSkill) {
                               JuggernautSkill.UNSTABLE_ORB -> Color(0xFF22D3EE)
-                              JuggernautSkill.HELL_PATH -> Color(0xFFFB923C)
+                              JuggernautSkill.EATER -> Color(0xFFEF4444)
                               JuggernautSkill.ILLUSIONARY_BEAM -> Color(0xFFC084FC)
                               null -> AmberGold
                             }
@@ -529,13 +713,13 @@ fun ChessBoard(
                               alpha =
                                 when {
                                   isTargetChosen -> 0.44f
-                                  juggernautTargetSkill == JuggernautSkill.HELL_PATH -> 0.32f
+                                  juggernautTargetSkill == JuggernautSkill.EATER -> 0.16f
                                   juggernautTargetSkill != null -> 0.14f
                                   else -> 0.20f
                                 }
                             )
                           ).border(
-                            width = if (isTargetChosen || juggernautTargetSkill == JuggernautSkill.HELL_PATH) 1.8.dp else 1.dp,
+                            width = if (isTargetChosen) 1.8.dp else 1.dp,
                             color = if (isTargetChosen) Color(0xFF34D399) else targetColor.copy(alpha = 0.78f),
                           )
                         } else Modifier
@@ -651,14 +835,14 @@ fun ChessBoard(
                   }
 
                   if (piece?.type == PieceType.JUGGERNAUT) {
-                    val bossHp = (meta?.hp ?: JuggernautEngine.BOSS_MAX_HP).coerceIn(0, JuggernautEngine.BOSS_MAX_HP)
-                    val isLowHp = bossHp <= 2
+                    val totalSegments = JuggernautEngine.maxHpForPhase(snapshot.juggernautPhase)
+                    val bossHp = (meta?.hp ?: totalSegments).coerceIn(0, totalSegments)
+                    val isLowHp = bossHp <= 1 || (totalSegments >= 5 && bossHp <= 2)
                     Canvas(modifier = Modifier.fillMaxSize(0.96f)) {
                       val strokeW = (size.minDimension * 0.088f).coerceIn(2.8f, 5.4f)
                       val pad = strokeW * 0.65f
                       val arcSize = androidx.compose.ui.geometry.Size(size.width - pad * 2f, size.height - pad * 2f)
                       val topLeft = Offset(pad, pad)
-                      val totalSegments = JuggernautEngine.BOSS_MAX_HP
                       val gapDeg = 14f
                       val sweepDeg = (360f / totalSegments) - gapDeg
                       if (isLowHp) {
@@ -675,7 +859,6 @@ fun ChessBoard(
                       for (i in 0 until totalSegments) {
                         val startDeg = -90f + i * (360f / totalSegments) + gapDeg * 0.5f
                         val isActive = i < bossHp
-                        // Crisp obsidian backing track
                         drawArc(
                           color = Color(0xBB0F172A),
                           startAngle = startDeg,
@@ -685,7 +868,6 @@ fun ChessBoard(
                           size = arcSize,
                           style = Stroke(width = strokeW + 2.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
                         )
-                        // Active segmented partial HP arc (glowing crimson/amber) vs depleted slate
                         drawArc(
                           color =
                             if (isActive) {
@@ -715,31 +897,38 @@ fun ChessBoard(
                     }
                   }
 
+                  // Fractional White HP bar when damaged by Apotheosis Effort beam (0.25 per 0.5s)
+                  val hpFrac = meta?.hpFloat ?: 1f
+                  if (piece != null && piece.color == PieceColor.WHITE && hpFrac < 0.99f) {
+                    Box(
+                      modifier =
+                        Modifier.align(Alignment.BottomCenter)
+                          .fillMaxWidth(0.76f)
+                          .padding(bottom = 2.dp)
+                          .height(3.5.dp)
+                          .clip(RoundedCornerShape(2.dp))
+                          .background(Color(0xCC0F172A))
+                    ) {
+                      Box(
+                        modifier =
+                          Modifier.fillMaxWidth(hpFrac.coerceIn(0.05f, 1f))
+                            .fillMaxHeight()
+                            .background(Color(0xFFEF4444))
+                      )
+                    }
+                  }
+
                   if (isTargetCandidate && juggernautTargetSkill != null) {
-                    val isCrushTarget =
-                      juggernautTargetSkill == JuggernautSkill.HELL_PATH &&
-                        piece != null &&
-                        piece.color != PieceColor.BLACK
                     Canvas(modifier = Modifier.fillMaxSize(0.90f)) {
                       when (juggernautTargetSkill) {
-                        JuggernautSkill.HELL_PATH -> {
-                          if (isCrushTarget) {
-                            drawCircle(
-                              color = Color(0xFFEF4444),
-                              radius = size.minDimension * 0.44f,
-                              style = Stroke(width = 2.6f),
-                            )
-                            drawCircle(
-                              color = Color(0xFFFDE047),
-                              radius = size.minDimension * 0.31f,
-                              style = Stroke(width = 1.6f),
-                            )
-                          } else {
-                            drawCircle(
-                              color = Color(0xFFFB923C).copy(alpha = 0.78f),
-                              radius = size.minDimension * 0.11f,
-                            )
-                          }
+                        JuggernautSkill.EATER -> {
+                          val corner = size.minDimension * 0.20f
+                          val s = size.minDimension
+                          val c = Color(0xFFEF4444).copy(alpha = 0.85f)
+                          drawLine(c, Offset(0f, 0f), Offset(corner, 0f), strokeWidth = 2.2f)
+                          drawLine(c, Offset(0f, 0f), Offset(0f, corner), strokeWidth = 2.2f)
+                          drawLine(c, Offset(s, s), Offset(s - corner, s), strokeWidth = 2.2f)
+                          drawLine(c, Offset(s, s), Offset(s, s - corner), strokeWidth = 2.2f)
                         }
                         JuggernautSkill.UNSTABLE_ORB -> {
                           val corner = size.minDimension * 0.18f
@@ -873,6 +1062,7 @@ fun ChessBoard(
           lastCustomSkillVfx = snapshot.lastCustomSkillVfx,
           lastRogueAnnihilateVfx = snapshot.lastRogueAnnihilateVfx,
           lastRogueHurlVfx = snapshot.lastRogueHurlVfx,
+          lastRookReviveVfx = snapshot.lastRookReviveVfx,
           activeTurnColor = snapshot.turn,
           rowBoundsY = { row -> (row * squareSidePx) to ((row + 1) * squareSidePx) },
           halfSeamSegmentForCol = { col ->
@@ -887,10 +1077,47 @@ fun ChessBoard(
         )
 
         if (snapshot.gameMode == GameMode.JUGGERNAUT) {
-          JuggernautVfxOverlay(
+          ApotheosisWingsUnderlay(
             snapshot = snapshot,
             boardFlipped = false,
           )
+          JuggernautVfxOverlay(
+            snapshot = snapshot,
+            boardFlipped = false,
+            activeEffortTipNorm = activeEffortTipNorm,
+          )
+        }
+
+        // Juggernaut Hold-and-Swipe Triangular 3-Skill Selector (Black-dimmed scrim + 3 triangular lines)
+        if (juggernautSwipeActive) {
+          JuggernautTriangularSwipeOverlay(
+            snapshot = snapshot,
+            selectedWedge = juggernautSelectedWedge,
+            swipeOrigin = juggernautSwipeOrigin,
+            swipePos = juggernautSwipePos,
+          )
+        }
+
+        // Live Effort Beam prompt pill before dragging
+        if (pendingTargeting is PendingTargeting.ApotheosisEffortBeam && activeEffortTipNorm == null) {
+          Box(
+            modifier = Modifier.fillMaxSize().padding(top = 12.dp),
+            contentAlignment = Alignment.TopCenter,
+          ) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = Color(0xEE18080C),
+              modifier = Modifier.border(1.4.dp, Color(0xFFFF1744), RoundedCornerShape(10.dp)),
+            ) {
+              Text(
+                text = "Hold & drag across the board (2.0s beam)",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFDE047),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              )
+            }
+          }
         }
       }
 
@@ -962,7 +1189,7 @@ fun ChessBoard(
               canBishopStraight = MultiplayerChessEngine.canUseBishopStraight(snapshot, abilityMenuCell),
               canRookFortitude = MultiplayerChessEngine.canUseRookFortitude(snapshot, abilityMenuCell),
               canRookHalf = MultiplayerChessEngine.canUseRookHalf(snapshot, abilityMenuCell),
-              canRookTeleport = MultiplayerChessEngine.canUseRookTeleport(snapshot, abilityMenuCell),
+              canRookRevive = MultiplayerChessEngine.canUseRookRevive(snapshot, abilityMenuCell),
               canSplitChess = MultiplayerChessEngine.canUseSplitChess(snapshot, abilityMenuCell),
               canBombardment = MultiplayerChessEngine.canUseBombardment(snapshot, abilityMenuCell),
               canKingRewrite = MultiplayerChessEngine.canUseKingRewrite(snapshot, abilityMenuCell),
@@ -1023,7 +1250,7 @@ fun ChessBoard(
               onCastBishopStraight = onCastBishopStraight,
               onStartRookFortitude = onStartRookFortitude,
               onStartRookHalf = onStartRookHalf,
-              onStartRookTeleport = onStartRookTeleport,
+              onStartRookRevive = onStartRookRevive,
               onCastSplitChess = onCastSplitChess,
               onCastBombardment = onCastBombardment,
               onCastKingRewrite = onCastKingRewrite,
@@ -1357,7 +1584,7 @@ private fun MedievalRtsBoard(
                       latestUniversalAbilitiesFor(startPiece.type),
                     )
                 val holdJob =
-                  if (canHoldForAbility && startCell != null) {
+                  if (canHoldForAbility) {
                     holdScope.launch {
                       delay(900L)
                       if (!didTransform) {
@@ -1793,6 +2020,7 @@ private fun MedievalRtsBoard(
             lastCustomSkillVfx = snapshot.lastCustomSkillVfx,
             lastRogueAnnihilateVfx = snapshot.lastRogueAnnihilateVfx,
             lastRogueHurlVfx = snapshot.lastRogueHurlVfx,
+            lastRookReviveVfx = snapshot.lastRookReviveVfx,
             activeTurnColor = snapshot.turn,
             rowBoundsY = { row -> (row * squarePx) to ((row + 1) * squarePx) },
             halfSeamSegmentForCol = { col -> Offset.Zero to Offset.Zero },
@@ -1840,7 +2068,7 @@ private fun MedievalRtsBoard(
               canBishopStraight = false,
               canRookFortitude = false,
               canRookHalf = false,
-              canRookTeleport = false,
+              canRookRevive = false,
               canSplitChess = false,
               canBombardment = false,
               canKingRewrite = false,
@@ -1867,7 +2095,7 @@ private fun MedievalRtsBoard(
               onCastBishopStraight = {},
               onStartRookFortitude = {},
               onStartRookHalf = {},
-              onStartRookTeleport = {},
+              onStartRookRevive = {},
               onCastSplitChess = {},
               onCastBombardment = {},
               onCastKingRewrite = {},
@@ -1924,5 +2152,196 @@ private fun RtsCamPill(label: String, onClick: () -> Unit) {
       color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
     )
+  }
+}
+
+/**
+ * Juggernaut-only Hold-and-Swipe Triangular 3-Skill Selector:
+ * Dims the board in black, splits space along 3 triangular radiating lines, displays each skill's
+ * name inside its own triangular wedge (Phase 1 or Phase 2 Apotheosis), and highlights the aimed direction.
+ */
+@Composable
+private fun JuggernautTriangularSwipeOverlay(
+  snapshot: MultiSnapshot,
+  selectedWedge: Int?,
+  swipeOrigin: Offset,
+  swipePos: Offset,
+) {
+  val textMeasurer = rememberTextMeasurer()
+  val isPhase2 = snapshot.juggernautPhase >= 2
+
+  data class WedgeItem(
+    val title: String,
+    val subtitle: String,
+    val ready: Boolean,
+    val accent: Color,
+  )
+
+  val wedges = if (isPhase2) {
+    val dCd = snapshot.apotheosisSkillCooldowns[ApotheosisSkill.DAMNED] ?: 0
+    val eCd = snapshot.apotheosisSkillCooldowns[ApotheosisSkill.EFFORT] ?: 0
+    listOf(
+      WedgeItem(
+        title = ApotheosisSkill.DAMNED.label,
+        subtitle = if (dCd > 0) "CD $dCd" else "Ready",
+        ready = JuggernautEngine.canUseApotheosisSkill(snapshot, ApotheosisSkill.DAMNED),
+        accent = Color(0xFFFF1744),
+      ),
+      WedgeItem(
+        title = ApotheosisSkill.EFFORT.label,
+        subtitle = if (eCd > 0) "CD $eCd" else "2s Beam",
+        ready = JuggernautEngine.canUseApotheosisSkill(snapshot, ApotheosisSkill.EFFORT),
+        accent = Color(0xFFFDE047),
+      ),
+      WedgeItem(
+        title = ApotheosisSkill.LOCKED.label,
+        subtitle = "Unavailable",
+        ready = false,
+        accent = Color(0xFF64748B),
+      ),
+    )
+  } else {
+    val orbCd = snapshot.juggernautSkillCooldowns[JuggernautSkill.UNSTABLE_ORB] ?: 0
+    val eaterCd = snapshot.juggernautSkillCooldowns[JuggernautSkill.EATER] ?: 0
+    val beamCd = snapshot.juggernautSkillCooldowns[JuggernautSkill.ILLUSIONARY_BEAM] ?: 0
+    listOf(
+      WedgeItem(
+        title = JuggernautSkill.UNSTABLE_ORB.label,
+        subtitle = if (orbCd > 0) "CD $orbCd" else "Ready",
+        ready = JuggernautEngine.canUseSkill(snapshot, JuggernautSkill.UNSTABLE_ORB),
+        accent = Color(0xFF22D3EE),
+      ),
+      WedgeItem(
+        title = JuggernautSkill.EATER.label,
+        subtitle = if (eaterCd > 0) "CD $eaterCd" else "Ready",
+        ready = JuggernautEngine.canUseSkill(snapshot, JuggernautSkill.EATER),
+        accent = Color(0xFFEF4444),
+      ),
+      WedgeItem(
+        title = JuggernautSkill.ILLUSIONARY_BEAM.label,
+        subtitle = if (beamCd > 0) "CD $beamCd" else "Ready",
+        ready = JuggernautEngine.canUseSkill(snapshot, JuggernautSkill.ILLUSIONARY_BEAM),
+        accent = Color(0xFFE879F9),
+      ),
+    )
+  }
+
+  Canvas(modifier = Modifier.fillMaxSize().testTag("juggernaut_swipe_wheel")) {
+    // Everything hued out in deep black while holding & swiping
+    drawRect(color = Color.Black.copy(alpha = 0.84f), size = size)
+
+    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+    val radius = size.minDimension * 0.43f
+
+    // Divider rays separating the 3 triangular wedges: -30°, 90°, -150° (210°)
+    val sepAngles = floatArrayOf(-150f, -30f, 90f)
+    val wedgeRanges = listOf(
+      -150f to -30f,  // Top wedge (0)
+      90f to 210f,    // Bottom-left wedge (1)
+      -30f to 90f,    // Bottom-right wedge (2)
+    )
+    val labelAngles = floatArrayOf(-90f, 150f, 30f)
+
+    // Draw each triangular wedge fill + triangular outer frame
+    for (idx in 0..2) {
+      val (a0, a1) = wedgeRanges[idx]
+      val r0 = (a0 * PI / 180.0).toFloat()
+      val r1 = (a1 * PI / 180.0).toFloat()
+      val p0 = Offset(center.x + cos(r0) * radius, center.y + sin(r0) * radius)
+      val p1 = Offset(center.x + cos(r1) * radius, center.y + sin(r1) * radius)
+      val isAimed = selectedWedge == idx
+      val w = wedges[idx]
+      val triPath = Path().apply {
+        moveTo(center.x, center.y)
+        lineTo(p0.x, p0.y)
+        lineTo(p1.x, p1.y)
+        close()
+      }
+      drawPath(
+        path = triPath,
+        color = when {
+          isAimed && w.ready -> w.accent.copy(alpha = 0.34f)
+          isAimed -> Color(0xFF475569).copy(alpha = 0.28f)
+          else -> Color(0xFF0F172A).copy(alpha = 0.45f)
+        },
+      )
+      drawPath(
+        path = triPath,
+        color = if (isAimed) w.accent else Color.White.copy(alpha = 0.28f),
+        style = Stroke(width = if (isAimed) 3.4f else 1.5f, join = StrokeJoin.Miter),
+      )
+    }
+
+    // Crisp bright triangular dividing lines radiating across the board
+    val outerReach = hypot(size.width, size.height) * 0.65f
+    sepAngles.forEach { deg ->
+      val rad = (deg * PI / 180.0).toFloat()
+      drawLine(
+        color = Color.White.copy(alpha = 0.72f),
+        start = center,
+        end = Offset(center.x + cos(rad) * outerReach, center.y + sin(rad) * outerReach),
+        strokeWidth = 2.4f,
+        cap = StrokeCap.Round,
+      )
+    }
+
+    // Center hub + live swipe vector pointer
+    drawCircle(color = Color.Black, radius = 14f, center = center)
+    drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 14f, center = center, style = Stroke(width = 2.2f))
+    val swipeDelta = Offset(swipePos.x - swipeOrigin.x, swipePos.y - swipeOrigin.y)
+    if (hypot(swipeDelta.x, swipeDelta.y) > 8f) {
+      val clampedEnd = Offset(center.x + swipeDelta.x, center.y + swipeDelta.y)
+      drawLine(
+        color = selectedWedge?.let { wedges[it].accent } ?: Color.White,
+        start = center,
+        end = clampedEnd,
+        strokeWidth = 3.5f,
+        cap = StrokeCap.Round,
+      )
+      drawCircle(
+        color = selectedWedge?.let { wedges[it].accent } ?: Color.White,
+        radius = 7f,
+        center = clampedEnd,
+      )
+    }
+
+    // Skill name labels centered strictly inside each triangular sector
+    for (idx in 0..2) {
+      val w = wedges[idx]
+      val isAimed = selectedWedge == idx
+      val rad = (labelAngles[idx] * PI / 180.0).toFloat()
+      val dist = radius * 0.50f
+      val anchor = Offset(center.x + cos(rad) * dist, center.y + sin(rad) * dist)
+
+      val titleRes = textMeasurer.measure(
+        text = w.title,
+        style = TextStyle(
+          fontSize = if (isAimed) 14.sp else 12.5.sp,
+          fontWeight = FontWeight.Black,
+          color = when {
+            isAimed && w.ready -> Color.White
+            w.ready -> w.accent
+            else -> Color(0xFF94A3B8)
+          },
+          textAlign = TextAlign.Center,
+        ),
+      )
+      val subRes = textMeasurer.measure(
+        text = w.subtitle,
+        style = TextStyle(
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = if (w.ready) Color(0xFFFDE047) else Color(0xFF64748B),
+        ),
+      )
+      drawText(
+        titleRes,
+        topLeft = Offset(anchor.x - titleRes.size.width * 0.5f, anchor.y - titleRes.size.height * 0.7f),
+      )
+      drawText(
+        subRes,
+        topLeft = Offset(anchor.x - subRes.size.width * 0.5f, anchor.y + titleRes.size.height * 0.35f),
+      )
+    }
   }
 }

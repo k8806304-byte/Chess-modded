@@ -35,6 +35,16 @@ data class DeadPawnRecord(
   val prevCell: BoardCell? = null,
 )
 
+data class DeadPieceRecord(
+  val cell: BoardCell,
+  val piece: Piece,
+)
+
+data class RookReviveVfxEvent(
+  val id: Long,
+  val revivedCells: List<BoardCell>,
+)
+
 data class PendingBombardment(
   val id: Long,
   val owner: PieceColor,
@@ -139,6 +149,7 @@ data class MultiSnapshot(
   val pendingBombardments: List<PendingBombardment> = emptyList(),
   val splitHazard: SplitBoardHazard? = null,
   val deadPawnRecords: Map<PieceColor, List<DeadPawnRecord>> = emptyMap(),
+  val deadPieceRecords: Map<PieceColor, List<DeadPieceRecord>> = emptyMap(),
   val halfBarrierCols: Set<Int> = emptySet(),
   val medievalMovesRemaining: Int = 0,
   val fallenPieces: Map<BoardCell, Piece> = emptyMap(),
@@ -159,22 +170,28 @@ data class MultiSnapshot(
   val lastRogueAnnihilateVfx: RogueAnnihilateVfxEvent? = null,
   val lastRogueTakeoverVfx: RogueTakeoverVfxEvent? = null,
   val lastRogueHurlVfx: RogueHurlVfxEvent? = null,
+  val lastRookReviveVfx: RookReviveVfxEvent? = null,
+  val juggernautPhase: Int = 1,
   val juggernautTurnsSurvived: Int = 0,
   val scourgeFireTurns: Map<BoardCell, Int> = emptyMap(),
+  val witheredUntilMs: Map<BoardCell, Long> = emptyMap(),
   val juggernautSkillCooldowns: Map<JuggernautSkill, Int> = emptyMap(),
+  val apotheosisSkillCooldowns: Map<ApotheosisSkill, Int> = emptyMap(),
   val activeOrbCell: BoardCell? = null,
   val orbTetheredCells: Set<BoardCell> = emptySet(),
   val lastUnstableOrbVfx: UnstableOrbVfxEvent? = null,
   val lastOrbDisconnectVfx: OrbDisconnectVfxEvent? = null,
-  val lastHellPathVfx: HellPathVfxEvent? = null,
+  val lastEaterVfx: EaterVfxEvent? = null,
   val lastScourgeRecoilVfx: ScourgeRecoilVfxEvent? = null,
   val lastIllusionaryBeamVfx: IllusionaryBeamVfxEvent? = null,
   val lastJuggernautHitVfx: JuggernautHitVfxEvent? = null,
   val lastIllusionTriggeredVfx: IllusionTriggeredVfxEvent? = null,
+  val lastDamnedVfx: DamnedVfxEvent? = null,
+  val lastEffortTickVfx: EffortTickVfxEvent? = null,
   val vfxSeq: Long = 0L,
 ) {
   val maxAbilitiesPerTurn: Int
-    get() = if (arcaneMode && gameMode != GameMode.CHECKERS && gameMode != GameMode.JUGGERNAUT) 2 + bonusAbilitiesThisTurn else 0
+    get() = if (arcaneMode && gameMode != GameMode.CHECKERS) 2 + bonusAbilitiesThisTurn else 0
 
   val abilityUsedThisTurn: Boolean
     get() = abilitiesUsedThisTurn >= maxAbilitiesPerTurn
@@ -283,11 +300,12 @@ object MultiplayerChessEngine {
     cell: BoardCell,
     customModels: Map<String, CustomPieceModel> = emptyMap(),
     universalMovements: Map<PieceType, CustomMovementProfile> = emptyMap(),
+    nowMs: Long = System.currentTimeMillis(),
   ): List<MultiMove> {
     if (state.isTerminal) return emptyList()
     if ((state.cellMeta[cell]?.frozenTurns ?: 0) > 0) return emptyList()
     if (state.gameMode == GameMode.JUGGERNAUT) {
-      return JuggernautEngine.legalMovesForCell(state, cell, universalMovements)
+      return JuggernautEngine.legalMovesForCell(state, cell, universalMovements, nowMs)
     }
     if (state.gameMode == GameMode.CHECKERS) {
       return MedievalCheckersEngine.legalMovesCheckers(state, cell)
@@ -388,19 +406,21 @@ object MultiplayerChessEngine {
 
     // 3. Standard Capture / Move
     val nextDeadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val nextDeadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
     val epCapturedCell =
       if (move.chessMove2P?.isEnPassant == true) BoardCell(move.from.row, move.to.col) else null
-    val capturedPawnColor: PieceColor? =
-      when {
-        epCapturedCell != null -> state.board[epCapturedCell.row][epCapturedCell.col]?.takeIf { it.type == PieceType.PAWN }?.color
-        targetPiece?.type == PieceType.PAWN -> targetPiece.color
-        else -> null
-      }
+    val epPiece = epCapturedCell?.let { state.board[it.row][it.col] }
     val capturedCell = epCapturedCell ?: move.to
+    val capturedPieceObj = epPiece ?: targetPiece
+    val capturedPawnColor: PieceColor? =
+      capturedPieceObj?.takeIf { it.type == PieceType.PAWN }?.color
     if (capturedPawnColor != null) {
       val prevSpot = state.cellMeta[capturedCell]?.prevSpot
       val list = nextDeadPawns.getOrPut(capturedPawnColor) { mutableListOf() }
       list.add(DeadPawnRecord(deathCell = capturedCell, prevCell = prevSpot))
+    }
+    if (capturedPieceObj != null && state.cellMeta[capturedCell]?.isIllusion != true) {
+      recordDeadPiece(nextDeadPieces, capturedCell, capturedPieceObj)
     }
 
     val isRealKill = (targetPiece != null && targetPiece.type != PieceType.BARRICADE) || epCapturedCell != null
@@ -464,6 +484,7 @@ object MultiplayerChessEngine {
           snapshot2P = nextS2,
           killsByColor = nextKills,
           deadPawnRecords = nextDeadPawns.mapValues { it.value.toList() },
+          deadPieceRecords = nextDeadPieces.mapValues { it.value.toList() },
           abilitiesUsedThisTurn = 0,
           bonusAbilitiesThisTurn = 0,
           summonedThisTurn = false,
@@ -548,6 +569,7 @@ object MultiplayerChessEngine {
         winner = winner,
         killsByColor = nextKills,
         deadPawnRecords = nextDeadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = nextDeadPieces.mapValues { it.value.toList() },
         abilitiesUsedThisTurn = 0,
         bonusAbilitiesThisTurn = 0,
         summonedThisTurn = false,
@@ -639,6 +661,7 @@ object MultiplayerChessEngine {
     val meta = resolved.cellMeta.toMutableMap()
     val kills = resolved.killsByColor.toMutableMap()
     val deadPawns = resolved.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = resolved.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
     var vfxSeq = resolved.vfxSeq
     var fireballVfx = resolved.lastFireballVfx
 
@@ -653,6 +676,7 @@ object MultiplayerChessEngine {
         attackerColor = movedPiece?.color?.opposite ?: resolved.turn,
         deadPawns = deadPawns,
         countFriendlyKillAsZero = true,
+        deadPieces = deadPieces,
       )
     }
 
@@ -674,7 +698,7 @@ object MultiplayerChessEngine {
         for (c in bomb.targetCells) {
           val occ = grid.getOrNull(c.row)?.getOrNull(c.col)
           if (occ != null && occ.color != bomb.owner && occ.type != PieceType.KING) {
-            applyLethalHitOnCell(c, grid, meta, kills, bomb.owner, deadPawns)
+            applyLethalHitOnCell(c, grid, meta, kills, bomb.owner, deadPawns, deadPieces = deadPieces)
           }
         }
       } else {
@@ -736,6 +760,7 @@ object MultiplayerChessEngine {
 
     val finalBoard = grid.map { it.toList() }
     val finalDeadPawns = deadPawns.mapValues { it.value.toList() }
+    val finalDeadPieces = deadPieces.mapValues { it.value.toList() }
     if (resolved.gameMode.isEightByEight) {
       val s2 = resolved.snapshot2P
       val inChk = ChessEngine.isKingInCheck(finalBoard, resolved.turn, resolved.halfBarrierCols, customModels)
@@ -748,6 +773,7 @@ object MultiplayerChessEngine {
         snapshot2P = nextS2,
         killsByColor = kills,
         deadPawnRecords = finalDeadPawns,
+        deadPieceRecords = finalDeadPieces,
         pendingBombardments = remainingBombs,
         splitHazard = nextSplitHazard,
         lastFireballVfx = fireballVfx,
@@ -777,11 +803,27 @@ object MultiplayerChessEngine {
       inCheckColors = inCheckSet,
       killsByColor = kills,
       deadPawnRecords = finalDeadPawns,
+      deadPieceRecords = finalDeadPieces,
       pendingBombardments = remainingBombs,
       splitHazard = nextSplitHazard,
       lastFireballVfx = fireballVfx,
       vfxSeq = vfxSeq,
     )
+  }
+
+  internal fun recordDeadPiece(
+    deadPieces: MutableMap<PieceColor, MutableList<DeadPieceRecord>>,
+    cell: BoardCell,
+    piece: Piece,
+  ) {
+    if (piece.type == PieceType.QUEEN ||
+      piece.type == PieceType.KING ||
+      piece.type == PieceType.BARRICADE ||
+      piece.type == PieceType.JUGGERNAUT
+    ) {
+      return
+    }
+    deadPieces.getOrPut(piece.color) { mutableListOf() }.add(DeadPieceRecord(cell = cell, piece = piece))
   }
 
   private fun applyLethalHitOnCell(
@@ -792,17 +834,27 @@ object MultiplayerChessEngine {
     attackerColor: PieceColor,
     deadPawns: MutableMap<PieceColor, MutableList<DeadPawnRecord>>,
     countFriendlyKillAsZero: Boolean = false,
+    deadPieces: MutableMap<PieceColor, MutableList<DeadPieceRecord>>? = null,
   ): Boolean {
     val occ = grid.getOrNull(cell.row)?.getOrNull(cell.col) ?: return false
     if (occ.type == PieceType.KING) return false
+    if (occ.type == PieceType.JUGGERNAUT) {
+      val curMeta = meta[cell] ?: PieceMeta(hp = JuggernautEngine.BOSS_MAX_HP)
+      val nextHp = (curMeta.hp - 1).coerceAtLeast(0)
+      meta[cell] = curMeta.copy(hp = nextHp)
+      return true
+    }
     val curMeta = meta[cell]
     if (curMeta?.secondLife == true) {
-      meta[cell] = curMeta.copy(secondLife = false)
+      meta[cell] = curMeta.copy(secondLife = false, hpFloat = 1f)
       return false
     }
     if (occ.type == PieceType.PAWN) {
       val list = deadPawns.getOrPut(occ.color) { mutableListOf() }
       list.add(DeadPawnRecord(deathCell = cell, prevCell = curMeta?.prevSpot))
+    }
+    if (deadPieces != null && curMeta?.isIllusion != true) {
+      recordDeadPiece(deadPieces, cell, occ)
     }
     if (!countFriendlyKillAsZero && occ.color != attackerColor && occ.type != PieceType.BARRICADE) {
       kills[attackerColor] = (kills[attackerColor] ?: 0) + 1
@@ -1030,7 +1082,7 @@ object MultiplayerChessEngine {
       testGrid[c.row][c.col] = bp
       testGrid[bishopCell.row][bishopCell.col] = occ
       val testBoard = testGrid.map { it.toList() }
-      if (state.gameMode.isEightByEight) {
+      if (state.gameMode.isEightByEight || state.gameMode == GameMode.JUGGERNAUT) {
         !ChessEngine.isKingInCheck(testBoard, color, state.halfBarrierCols)
       } else {
         !isKingInCheckMulti(
@@ -1090,7 +1142,7 @@ object MultiplayerChessEngine {
   // =========================================================================
 
   fun splitRowsForMode(gameMode: GameMode): Set<Int> =
-    if (gameMode.isEightByEight) setOf(3, 4) else setOf(5, 6)
+    if (gameMode.isEightByEight || gameMode == GameMode.JUGGERNAUT) setOf(3, 4) else setOf(5, 6)
 
   private fun resolveKingCell(state: MultiSnapshot, kingCell: BoardCell?): BoardCell? {
     if (kingCell != null) {
@@ -1114,11 +1166,12 @@ object MultiplayerChessEngine {
     val meta = state.cellMeta.toMutableMap()
     val kills = state.killsByColor.toMutableMap()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
 
     for (r in splitRows) {
       if (r !in grid.indices) continue
       for (c in grid[r].indices) {
-        applyLethalHitOnCell(BoardCell(r, c), grid, meta, kills, state.turn, deadPawns)
+        applyLethalHitOnCell(BoardCell(r, c), grid, meta, kills, state.turn, deadPawns, deadPieces = deadPieces)
       }
     }
 
@@ -1128,6 +1181,7 @@ object MultiplayerChessEngine {
       state = state.copy(
         splitHazard = SplitBoardHazard(rows = splitRows, turnsRemaining = 2),
         deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = deadPieces.mapValues { it.value.toList() },
         lastSplitVfx = SplitVfxEvent(id = nextSeq, rows = splitRows),
         vfxSeq = nextSeq,
       ),
@@ -1234,11 +1288,12 @@ object MultiplayerChessEngine {
     val meta = state.cellMeta.toMutableMap()
     val kills = state.killsByColor.toMutableMap()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
     // Ensure Queen exists on queenCell, eliminate victims, and return Queen to her original spot
     grid[queenCell.row][queenCell.col] ?: return null
 
     for (v in victims) {
-      applyLethalHitOnCell(v, grid, meta, kills, state.turn, deadPawns)
+      applyLethalHitOnCell(v, grid, meta, kills, state.turn, deadPawns, deadPieces = deadPieces)
     }
 
     withPieceCooldown(meta, queenCell, "clearance") { it.copy(clearanceCooldown = 3) }
@@ -1246,6 +1301,7 @@ object MultiplayerChessEngine {
     return finalizeAbilityState(
       state = state.copy(
         deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = deadPieces.mapValues { it.value.toList() },
         lastClearanceVfx =
           ClearanceVfxEvent(id = nextSeq, path = listOf(queenCell) + victims + listOf(queenCell)),
         vfxSeq = nextSeq,
@@ -1304,6 +1360,7 @@ object MultiplayerChessEngine {
     val meta = state.cellMeta.toMutableMap()
     val kills = state.killsByColor.toMutableMap()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
 
     val hopCount = random.nextInt(2, 5)
     var cur = knightCell
@@ -1323,7 +1380,7 @@ object MultiplayerChessEngine {
       val next = (if (fresh.isNotEmpty()) fresh else candidates).random(random)
       hops.add(next)
       if (grid[next.row][next.col] != null) {
-        val destroyed = applyLethalHitOnCell(next, grid, meta, kills, state.turn, deadPawns)
+        val destroyed = applyLethalHitOnCell(next, grid, meta, kills, state.turn, deadPawns, deadPieces = deadPieces)
         if (destroyed) killedCells.add(next)
       }
       cur = next
@@ -1336,6 +1393,7 @@ object MultiplayerChessEngine {
       state =
         state.copy(
           deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+          deadPieceRecords = deadPieces.mapValues { it.value.toList() },
           lastTrampleVfx =
             TrampleVfxEvent(
               id = nextSeq,
@@ -1353,7 +1411,8 @@ object MultiplayerChessEngine {
   private fun isInSummonHomeZone(state: MultiSnapshot, cell: BoardCell): Boolean {
     return when (state.gameMode) {
       GameMode.DUEL_2P,
-      GameMode.CUSTOM ->
+      GameMode.CUSTOM,
+      GameMode.JUGGERNAUT ->
         when (state.turn) {
           PieceColor.WHITE -> cell.row in 5..7
           PieceColor.BLACK -> cell.row in 0..2
@@ -1367,7 +1426,6 @@ object MultiplayerChessEngine {
           PieceColor.SKY_BLUE -> cell.col in 9..11
           else -> false
         }
-      GameMode.JUGGERNAUT,
       GameMode.CHECKERS -> false
     }
   }
@@ -1679,9 +1737,10 @@ object MultiplayerChessEngine {
     val meta = state.cellMeta.toMutableMap()
     val kills = state.killsByColor.toMutableMap()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
 
     for (t in distinct) {
-      applyLethalHitOnCell(t, grid, meta, kills, state.turn, deadPawns)
+      applyLethalHitOnCell(t, grid, meta, kills, state.turn, deadPawns, deadPieces = deadPieces)
     }
 
     withPieceCooldown(meta, bishopCell, "bishop_snipe") { it.copy(bishopSnipeCooldown = 3) }
@@ -1689,6 +1748,7 @@ object MultiplayerChessEngine {
     return finalizeAbilityState(
       state = state.copy(
         deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = deadPieces.mapValues { it.value.toList() },
         lastSnipeVfx = SnipeVfxEvent(id = nextSeq, fromCell = bishopCell, targetCells = distinct),
         vfxSeq = nextSeq,
       ),
@@ -1704,7 +1764,8 @@ object MultiplayerChessEngine {
     val ray = mutableListOf<BoardCell>()
     when (state.gameMode) {
       GameMode.DUEL_2P,
-      GameMode.CUSTOM -> {
+      GameMode.CUSTOM,
+      GameMode.JUGGERNAUT -> {
         val dr = if (state.turn == PieceColor.WHITE) -1 else 1
         var prev = bishopCell
         var r = bishopCell.row + dr
@@ -1737,7 +1798,6 @@ object MultiplayerChessEngine {
           c += dc
         }
       }
-      GameMode.JUGGERNAUT,
       GameMode.CHECKERS -> Unit
     }
     return ray
@@ -1762,9 +1822,10 @@ object MultiplayerChessEngine {
     val meta = state.cellMeta.toMutableMap()
     val kills = state.killsByColor.toMutableMap()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
 
     for (cell in ray) {
-      applyLethalHitOnCell(cell, grid, meta, kills, state.turn, deadPawns)
+      applyLethalHitOnCell(cell, grid, meta, kills, state.turn, deadPawns, deadPieces = deadPieces)
     }
 
     withPieceCooldown(meta, bishopCell, "bishop_straight") { it.copy(bishopStraightCooldown = 4) }
@@ -1772,6 +1833,7 @@ object MultiplayerChessEngine {
     return finalizeAbilityState(
       state = state.copy(
         deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = deadPieces.mapValues { it.value.toList() },
         lastRailgunVfx = RailgunVfxEvent(id = nextSeq, fromCell = bishopCell, rayCells = ray),
         vfxSeq = nextSeq,
       ),
@@ -1841,7 +1903,7 @@ object MultiplayerChessEngine {
   // --- Rook: Half (Blocks between rank 5 and 4 with a thin white/black line, limit of 2 cells) (CD: 3) ---
 
   fun halfLineCandidateCells(state: MultiSnapshot): List<BoardCell> {
-    val topRow = if (state.gameMode.isEightByEight) 3 else 5
+    val topRow = if (state.gameMode.isEightByEight || state.gameMode == GameMode.JUGGERNAUT) 3 else 5
     val bottomRow = topRow + 1
     val res = mutableListOf<BoardCell>()
     for (r in listOf(topRow, bottomRow)) {
@@ -1883,66 +1945,92 @@ object MultiplayerChessEngine {
     )
   }
 
-  // --- Rook: Teleport (Teleports the Rook to a selected empty cell) (CD: 4) ---
+  // --- Rook: Revive (Click fallen friendly cell(s) except Queen to revive back into cell; 1 in Arcane, 2 in Juggernaut) (CD: 4) ---
 
-  fun rookTeleportTargets(state: MultiSnapshot, rookCell: BoardCell): List<BoardCell> {
-    val color = state.turn
-    val rook = state.board.getOrNull(rookCell.row)?.getOrNull(rookCell.col) ?: return emptyList()
-    val out = mutableListOf<BoardCell>()
-    for (r in state.board.indices) {
-      for (c in state.board[r].indices) {
-        if (state.board[r][c] != null) continue
-        val target = BoardCell(r, c)
-        val nextBoard = applyBoardMoveSimple(state.board, MultiMove(rookCell, target, rook))
-        val safe =
-          if (state.gameMode.isEightByEight) {
-            !ChessEngine.isKingInCheck(nextBoard, color, state.halfBarrierCols)
-          } else {
-            !isKingInCheckMulti(
-              state.gameMode,
-              nextBoard,
-              color,
-              state.activePlayers,
-              state.eliminatedPlayers,
-              state.halfBarrierCols,
-            )
-          }
-        if (safe) out.add(target)
-      }
+  fun rookReviveCandidates(
+    state: MultiSnapshot,
+    nowMs: Long = System.currentTimeMillis(),
+  ): List<DeadPieceRecord> {
+    val deadList = state.deadPieceRecords[state.turn].orEmpty()
+    val seenCells = mutableSetOf<BoardCell>()
+    val out = mutableListOf<DeadPieceRecord>()
+    // Iterate newest first so most recent fallen piece at a given cell takes priority
+    for (rec in deadList.asReversed()) {
+      if (rec.piece.type == PieceType.QUEEN || rec.piece.type == PieceType.KING) continue
+      if (rec.cell in seenCells) continue
+      val occ = state.board.getOrNull(rec.cell.row)?.getOrNull(rec.cell.col)
+      if (occ != null) continue
+      if (state.gameMode == GameMode.JUGGERNAUT && (state.witheredUntilMs[rec.cell] ?: 0L) > nowMs) continue
+      seenCells.add(rec.cell)
+      out.add(rec)
     }
     return out
   }
 
-  fun canUseRookTeleport(state: MultiSnapshot, rookCell: BoardCell): Boolean {
+  fun rookReviveTargets(
+    state: MultiSnapshot,
+    rookCell: BoardCell,
+    nowMs: Long = System.currentTimeMillis(),
+  ): List<BoardCell> = rookReviveCandidates(state, nowMs).map { it.cell }
+
+  fun rookReviveRequiredCount(
+    state: MultiSnapshot,
+    rookCell: BoardCell,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Int {
+    val maxRevives = if (state.gameMode == GameMode.JUGGERNAUT) 2 else 1
+    return minOf(maxRevives, rookReviveTargets(state, rookCell, nowMs).size)
+  }
+
+  fun canUseRookRevive(
+    state: MultiSnapshot,
+    rookCell: BoardCell,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean {
     if (!state.arcaneMode || state.isTerminal || state.abilityUsedThisTurn) return false
     val p = state.board.getOrNull(rookCell.row)?.getOrNull(rookCell.col) ?: return false
     if (p.color != state.turn || (p.type != PieceType.ROOK && p.type != PieceType.ENHANCED_ROOK)) {
       return false
     }
-    return state.cooldownsAt(rookCell).rookTeleportCooldown == 0 &&
-      rookTeleportTargets(state, rookCell).isNotEmpty()
+    return state.cooldownsAt(rookCell).rookReviveCooldown == 0 &&
+      rookReviveTargets(state, rookCell, nowMs).isNotEmpty()
   }
 
-  fun executeRookTeleport(
+  fun executeRookRevive(
     state: MultiSnapshot,
     rookCell: BoardCell,
-    targetCell: BoardCell,
+    targetCells: List<BoardCell>,
+    nowMs: Long = System.currentTimeMillis(),
   ): MultiSnapshot? {
-    if (!canUseRookTeleport(state, rookCell)) return null
-    if (targetCell !in rookTeleportTargets(state, rookCell)) return null
+    if (!canUseRookRevive(state, rookCell, nowMs)) return null
+    val candidatesByCell = rookReviveCandidates(state, nowMs).associateBy { it.cell }
+    val distinct = targetCells.distinct()
+    val reqCount = rookReviveRequiredCount(state, rookCell, nowMs)
+    if (distinct.isEmpty() || distinct.size != reqCount || distinct.any { it !in candidatesByCell }) {
+      return null
+    }
 
     val grid = state.board.map { it.toMutableList() }.toMutableList()
-    val rook = grid[rookCell.row][rookCell.col] ?: return null
-    grid[rookCell.row][rookCell.col] = null
-    grid[targetCell.row][targetCell.col] = rook
-
     val meta = state.cellMeta.toMutableMap()
-    val rMeta = meta.remove(rookCell)
-    if (rMeta != null) meta[targetCell] = rMeta
-    withPieceCooldown(meta, targetCell, "rook_teleport") { it.copy(rookTeleportCooldown = 4) }
+    val deadMap = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val colorDeadList = deadMap.getOrPut(state.turn) { mutableListOf() }
 
+    for (cell in distinct) {
+      val rec = candidatesByCell[cell] ?: continue
+      grid[cell.row][cell.col] = rec.piece
+      meta[cell] = PieceMeta()
+      val idx = colorDeadList.indexOfLast { it.cell == cell && it.piece.type == rec.piece.type }
+      if (idx >= 0) colorDeadList.removeAt(idx)
+    }
+
+    withPieceCooldown(meta, rookCell, "rook_revive") { it.copy(rookReviveCooldown = 4) }
+    val nextSeq = state.vfxSeq + 1L
     return finalizeAbilityState(
-      state = state.copy(lastMoveFrom = rookCell, lastMoveTo = targetCell),
+      state = state.copy(
+        deadPieceRecords = deadMap.mapValues { it.value.toList() },
+        lastRookReviveVfx = RookReviveVfxEvent(id = nextSeq, revivedCells = distinct),
+        vfxSeq = nextSeq,
+      ),
       updatedBoard = grid.map { it.toList() },
       updatedMeta = meta,
       nextKills = state.killsByColor,
@@ -2975,7 +3063,18 @@ object MultiplayerChessEngine {
       )
     }
 
-    if (state.gameMode == GameMode.JUGGERNAUT || state.gameMode == GameMode.CHECKERS) {
+    if (state.gameMode == GameMode.JUGGERNAUT) {
+      val base =
+        state.copy(
+          board = updatedBoard,
+          cellMeta = updatedMeta,
+          killsByColor = nextKills,
+          abilitiesUsedThisTurn = nextUsedCount,
+        )
+      return JuggernautEngine.checkBossDefeatOrPhaseTransition(base)
+    }
+
+    if (state.gameMode == GameMode.CHECKERS) {
       return state.copy(
         board = updatedBoard,
         cellMeta = updatedMeta,
@@ -3008,7 +3107,72 @@ object MultiplayerChessEngine {
     )
   }
 
-  private fun tickCooldownsForMover(
+  internal fun resolveArcaneHazardsForJuggernaut(
+    state: MultiSnapshot,
+    movedPiece: Piece?,
+    moveTo: BoardCell?,
+  ): MultiSnapshot {
+    if (!state.arcaneMode) return state
+    val grid = state.board.map { it.toMutableList() }.toMutableList()
+    val meta = state.cellMeta.toMutableMap()
+    val kills = state.killsByColor.toMutableMap()
+    val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    var vfxSeq = state.vfxSeq
+    var fireballVfx = state.lastFireballVfx
+
+    val activeSplit = state.splitHazard
+    if (activeSplit != null && moveTo != null && moveTo.row in activeSplit.rows && movedPiece?.type != PieceType.KING) {
+      applyLethalHitOnCell(
+        cell = moveTo,
+        grid = grid,
+        meta = meta,
+        kills = kills,
+        attackerColor = movedPiece?.color?.opposite ?: state.turn,
+        deadPawns = deadPawns,
+        countFriendlyKillAsZero = true,
+        deadPieces = deadPieces,
+      )
+    }
+
+    val nextSplitHazard =
+      activeSplit?.let { hazard ->
+        val rem = hazard.turnsRemaining - 1
+        if (rem <= 0) null else hazard.copy(turnsRemaining = rem)
+      }
+
+    val remainingBombs = mutableListOf<PendingBombardment>()
+    for (bomb in state.pendingBombardments) {
+      val rem = bomb.turnsRemaining - 1
+      if (rem <= 0) {
+        val kingCell = findKing(grid.map { it.toList() }, bomb.owner)
+        vfxSeq += 1L
+        fireballVfx = FireballVfxEvent(vfxSeq, kingCell, bomb.targetCells.toList())
+        for (c in bomb.targetCells) {
+          val occ = grid.getOrNull(c.row)?.getOrNull(c.col)
+          if (occ != null && occ.color != bomb.owner && occ.type != PieceType.KING) {
+            applyLethalHitOnCell(c, grid, meta, kills, bomb.owner, deadPawns, deadPieces = deadPieces)
+          }
+        }
+      } else {
+        remainingBombs.add(bomb.copy(turnsRemaining = rem))
+      }
+    }
+
+    return state.copy(
+      board = grid.map { it.toList() },
+      cellMeta = meta,
+      killsByColor = kills,
+      deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+      deadPieceRecords = deadPieces.mapValues { it.value.toList() },
+      pendingBombardments = remainingBombs,
+      splitHazard = nextSplitHazard,
+      lastFireballVfx = fireballVfx,
+      vfxSeq = vfxSeq,
+    )
+  }
+
+  internal fun tickCooldownsForMover(
     meta: Map<BoardCell, PieceMeta>,
     board: List<List<Piece?>>,
     mover: PieceColor,
@@ -3044,7 +3208,7 @@ object MultiplayerChessEngine {
           bishopStraightCooldown = dec("bishop_straight", cur.bishopStraightCooldown),
           fortitudeCooldown = dec("fortitude", cur.fortitudeCooldown),
           halfLineCooldown = dec("half_line", cur.halfLineCooldown),
-          rookTeleportCooldown = dec("rook_teleport", cur.rookTeleportCooldown),
+          rookReviveCooldown = dec("rook_revive", cur.rookReviveCooldown),
           trampleCooldown = dec("trample", cur.trampleCooldown),
         )
       val nextCustomCds =
@@ -3065,7 +3229,7 @@ object MultiplayerChessEngine {
     return next
   }
 
-  private fun tickHorseRegenForMover(
+  internal fun tickHorseRegenForMover(
     meta: Map<BoardCell, PieceMeta>,
     board: List<List<Piece?>>,
     mover: PieceColor,
@@ -3150,14 +3314,14 @@ object MultiplayerChessEngine {
     return x to y
   }
 
-  private fun crossesHalfSeam(
+  internal fun crossesHalfSeam(
     gameMode: GameMode,
     from: BoardCell,
     to: BoardCell,
     blockedCols: Set<Int>,
   ): Boolean {
     if (blockedCols.isEmpty()) return false
-    val topRow = if (gameMode.isEightByEight) 3 else 5
+    val topRow = if (gameMode.isEightByEight || gameMode == GameMode.JUGGERNAUT) 3 else 5
     val bottomRow = topRow + 1
     val crosses = (from.row <= topRow && to.row >= bottomRow) || (from.row >= bottomRow && to.row <= topRow)
     if (!crosses) return false

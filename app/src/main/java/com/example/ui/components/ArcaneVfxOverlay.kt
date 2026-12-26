@@ -40,6 +40,7 @@ import com.example.chess.PieceType
 import com.example.chess.RailgunVfxEvent
 import com.example.chess.RogueAnnihilateVfxEvent
 import com.example.chess.RogueHurlVfxEvent
+import com.example.chess.RookReviveVfxEvent
 import com.example.chess.SnipeVfxEvent
 import com.example.chess.SplitBoardHazard
 import com.example.chess.SplitVfxEvent
@@ -78,6 +79,7 @@ fun ArcaneVfxOverlay(
   lastCustomSkillVfx: CustomSkillVfxEvent? = null,
   lastRogueAnnihilateVfx: RogueAnnihilateVfxEvent? = null,
   lastRogueHurlVfx: RogueHurlVfxEvent? = null,
+  lastRookReviveVfx: RookReviveVfxEvent? = null,
   activeTurnColor: PieceColor,
   rowBoundsY: (Int) -> Pair<Float, Float>,
   halfSeamSegmentForCol: (Int) -> Pair<Offset, Offset>,
@@ -96,6 +98,7 @@ fun ArcaneVfxOverlay(
   val customSkillAnim = remember { Animatable(1f) }
   val annihilateAnim = remember { Animatable(1f) }
   val hurlAnim = remember { Animatable(1f) }
+  val reviveAnim = remember { Animatable(1f) }
   val textMeasurer = rememberTextMeasurer()
 
   LaunchedEffect(lastSplitVfx?.id) {
@@ -159,6 +162,13 @@ fun ArcaneVfxOverlay(
     if (lastRogueHurlVfx != null) {
       hurlAnim.snapTo(0f)
       hurlAnim.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+    }
+  }
+
+  LaunchedEffect(lastRookReviveVfx?.id) {
+    if (lastRookReviveVfx != null) {
+      reviveAnim.snapTo(0f)
+      reviveAnim.animateTo(1f, tween(durationMillis = 760, easing = FastOutSlowInEasing))
     }
   }
 
@@ -527,6 +537,68 @@ fun ArcaneVfxOverlay(
         val cr = cellRadiusPx * 0.75f
         drawLine(Color(0xFFEF4444).copy(alpha = fade), Offset(targetPt.x - cr, targetPt.y - cr), Offset(targetPt.x + cr, targetPt.y + cr), strokeWidth = 5f * fade)
         drawLine(Color(0xFFEF4444).copy(alpha = fade), Offset(targetPt.x + cr, targetPt.y - cr), Offset(targetPt.x - cr, targetPt.y + cr), strokeWidth = 5f * fade)
+      }
+    }
+
+    // 11. Rook Revive — glowing yellow golden pillar & radiant sunburst rings
+    val revT = reviveAnim.value
+    if (lastRookReviveVfx != null && revT < 1f) {
+      val fade = if (revT < 0.25f) revT / 0.25f else ((1f - revT) / 0.75f).coerceIn(0f, 1f)
+      lastRookReviveVfx.revivedCells.forEach { cell ->
+        val pt = centerForCell(cell)
+        val auraR = cellRadiusPx * (0.85f + revT * 1.05f)
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(
+              Color(0xFFFFFFFF).copy(alpha = 0.90f * fade),
+              Color(0xFFFEF08A).copy(alpha = 0.84f * fade),
+              Color(0xFFFACC15).copy(alpha = 0.48f * fade),
+              Color.Transparent,
+            ),
+            center = pt,
+            radius = auraR,
+          ),
+          radius = auraR,
+          center = pt,
+        )
+        // Rising golden sanctuary beam
+        val beamW = cellRadiusPx * (1.25f - revT * 0.45f)
+        val beamH = cellRadiusPx * (2.6f * (1f - revT * 0.25f))
+        drawRect(
+          brush = Brush.verticalGradient(
+            colors = listOf(
+              Color.Transparent,
+              Color(0xFFFEF08A).copy(alpha = 0.55f * fade),
+              Color(0xFFFACC15).copy(alpha = 0.72f * fade),
+              Color.Transparent,
+            ),
+            startY = pt.y - beamH,
+            endY = pt.y + cellRadiusPx * 0.85f,
+          ),
+          topLeft = Offset(pt.x - beamW * 0.5f, pt.y - beamH),
+          size = Size(beamW, beamH + cellRadiusPx * 0.85f),
+        )
+        drawCircle(
+          color = Color(0xFFFEF08A).copy(alpha = 0.94f * fade),
+          radius = cellRadiusPx * (0.45f + revT * 0.85f),
+          center = pt,
+          style = Stroke(width = 4.2f * fade + 1f),
+        )
+        drawCircle(
+          color = AmberGold.copy(alpha = 0.82f * fade),
+          radius = cellRadiusPx * (0.72f + revT * 1.15f),
+          center = pt,
+          style = Stroke(width = 2.6f * fade + 0.8f),
+        )
+        for (i in 0 until 8) {
+          val ang = Math.toRadians(i * 45.0 + revT * 35.0)
+          val sr = cellRadiusPx * (0.35f + revT * 0.95f)
+          drawCircle(
+            color = Color(0xFFFEF08A).copy(alpha = fade),
+            radius = (3.5f * fade + 1f),
+            center = Offset(pt.x + (cos(ang) * sr).toFloat(), pt.y + (sin(ang) * sr).toFloat()),
+          )
+        }
       }
     }
   }

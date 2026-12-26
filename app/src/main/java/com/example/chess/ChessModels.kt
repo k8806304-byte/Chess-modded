@@ -67,6 +67,7 @@ data class Piece(
 
 data class PieceMeta(
   val hp: Int = 1,
+  val hpFloat: Float = 1f,
   val hasRider: Boolean = true,
   val riderRegenTurns: Int = 0,
   val secondLife: Boolean = false,
@@ -249,6 +250,6 @@ data class AbilityCooldownState(
   val bishopStraightCooldown: Int = 0, // Arcane Bishop Straight CD: 4
   val fortitudeCooldown: Int = 0, // Arcane Rook Fortitude CD: 5
   val halfLineCooldown: Int = 0, // Arcane Rook Half Line CD: 3
-  val rookTeleportCooldown: Int = 0, // Arcane Rook Teleport CD: 4
+  val rookReviveCooldown: Int = 0, // Arcane Rook Revive CD: 4
   val trampleCooldown: Int = 0, // Arcane Knight Trample CD: 4
 )
