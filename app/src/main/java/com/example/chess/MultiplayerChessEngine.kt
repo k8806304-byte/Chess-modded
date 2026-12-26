@@ -174,6 +174,7 @@ data class MultiSnapshot(
   val lastRookReviveVfx: RookReviveVfxEvent? = null,
   val juggernautPhase: Int = 1,
   val juggernautTurnsSurvived: Int = 0,
+  val juggernautDodgesRemaining: Int = 0,
   val scourgeFireTurns: Map<BoardCell, Int> = emptyMap(),
   val witheredUntilMs: Map<BoardCell, Long> = emptyMap(),
   val juggernautSkillCooldowns: Map<JuggernautSkill, Int> = emptyMap(),
@@ -189,6 +190,9 @@ data class MultiSnapshot(
   val lastIllusionTriggeredVfx: IllusionTriggeredVfxEvent? = null,
   val lastDamnedVfx: DamnedVfxEvent? = null,
   val lastEffortTickVfx: EffortTickVfxEvent? = null,
+  val lastDominionVfx: DominionVfxEvent? = null,
+  val lastJuggernautDodgeVfx: JuggernautDodgeVfxEvent? = null,
+  val lastPierceVfx: PierceVfxEvent? = null,
   val vfxSeq: Long = 0L,
 ) {
   val maxAbilitiesPerTurn: Int

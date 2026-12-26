@@ -42,19 +42,33 @@ enum class ApotheosisSkill(
     label = "Damned",
     shortLabel = "Damned",
     cooldown = 1,
-    desc = "Halves half the chessboard & fires 3–6 Demon Snipes (except Q/K/R)",
+    desc = "Fires 6–7 Crimson Snipes across the board (except Q/K/R)",
   ),
   EFFORT(
     label = "Effort",
     shortLabel = "Effort",
     cooldown = 1,
-    desc = "Hold & drag a 2s rainbow laser (0.25 dmg per 0.5s)",
+    desc = "Hold & drag a 4s rainbow laser (0.5 dmg per 0.5s)",
   ),
-  LOCKED(
-    label = "No third skill yet",
-    shortLabel = "Locked",
+  DOMINION(
+    label = "Dominion",
+    shortLabel = "Dominion",
+    cooldown = 2,
+    desc = "Summons 2 rainbow crystals & fires up to 2 rainbow snipes with intervals",
+  ),
+}
+
+enum class ImperfectFallenSkill(
+  val label: String,
+  val shortLabel: String,
+  val cooldown: Int,
+  val desc: String,
+) {
+  PIERCE(
+    label = "Pierce",
+    shortLabel = "Pierce",
     cooldown = 0,
-    desc = "No third skill yet",
+    desc = "Manifests a gray diamond and hurls it at high speed into any cell, eliminating pieces in its path",
   ),
 }
 
@@ -129,10 +143,34 @@ data class EffortTickVfxEvent(
   val hitCells: List<BoardCell>,
 )
 
+data class DominionVfxEvent(
+  val id: Long,
+  val bossCell: BoardCell,
+  val strikes: List<DamnedSnipeStrike>,
+)
+
+data class JuggernautDodgeVfxEvent(
+  val id: Long,
+  val fromBossCell: BoardCell,
+  val sideStepToCell: BoardCell,
+  val attackerFromCell: BoardCell,
+  val attackerToCell: BoardCell,
+  val remainingDodges: Int,
+)
+
+data class PierceVfxEvent(
+  val id: Long,
+  val fromCell: BoardCell,
+  val targetCell: BoardCell,
+  val piercedCells: List<BoardCell>,
+)
+
 object JuggernautEngine {
   const val BOARD_SIZE = 8
   const val BOSS_MAX_HP = 5
   const val APOTHEOSIS_MAX_HP = 3
+  const val IMPERFECT_FALLEN_MAX_HP = 1
+  const val IMPERFECT_FALLEN_DODGES = 5
   val BOSS_START_CELL = BoardCell(0, 4)
   val APOTHEOSIS_HOME_CELL = BoardCell(3, 4)
   const val ORB_ZAP_RANGE = 2
@@ -140,9 +178,9 @@ object JuggernautEngine {
   const val ORB_STUN_MAX_TURNS = 6
   const val EATER_RANGE = 2
   const val WITHERED_DURATION_MS = 3000L
-  const val EFFORT_DURATION_MS = 2000L
+  const val EFFORT_DURATION_MS = 4000L
   const val EFFORT_TICK_INTERVAL_MS = 500L
-  const val EFFORT_DAMAGE_PER_TICK = 0.25f
+  const val EFFORT_DAMAGE_PER_TICK = 0.5f
   const val STUN_DURATION_TURNS = 2
 
   fun initialSnapshot(arcaneMode: Boolean = true): MultiSnapshot {
@@ -214,7 +252,12 @@ object JuggernautEngine {
 
   fun inBounds(r: Int, c: Int): Boolean = r in 0 until BOARD_SIZE && c in 0 until BOARD_SIZE
 
-  fun maxHpForPhase(phase: Int): Int = if (phase >= 2) APOTHEOSIS_MAX_HP else BOSS_MAX_HP
+  fun maxHpForPhase(phase: Int): Int =
+    when {
+      phase >= 3 -> IMPERFECT_FALLEN_MAX_HP
+      phase == 2 -> APOTHEOSIS_MAX_HP
+      else -> BOSS_MAX_HP
+    }
 
   fun isWithered(state: MultiSnapshot, cell: BoardCell, nowMs: Long = System.currentTimeMillis()): Boolean =
     (state.witheredUntilMs[cell] ?: 0L) > nowMs
@@ -235,11 +278,17 @@ object JuggernautEngine {
 
   fun canUseApotheosisSkill(state: MultiSnapshot, skill: ApotheosisSkill): Boolean {
     if (state.gameMode != GameMode.JUGGERNAUT || state.isTerminal) return false
-    if (state.juggernautPhase < 2) return false
-    if (skill == ApotheosisSkill.LOCKED) return false
+    if (state.juggernautPhase != 2) return false
     if (state.turn != PieceColor.BLACK) return false
     if (findBossCell(state.board) == null) return false
     return (state.apotheosisSkillCooldowns[skill] ?: 0) == 0
+  }
+
+  fun canUseImperfectFallenSkill(state: MultiSnapshot): Boolean {
+    if (state.gameMode != GameMode.JUGGERNAUT || state.isTerminal) return false
+    if (state.juggernautPhase < 3) return false
+    if (state.turn != PieceColor.BLACK) return false
+    return findBossCell(state.board) != null
   }
 
   fun legalMovesForCell(
@@ -511,8 +560,55 @@ object JuggernautEngine {
   }
 
   /**
-   * Handles Boss defeat or Phase 1 -> Phase 2 (Apotheosis, stationary at middle top (0,4) with 3 HP)
-   * transition whenever Boss HP changes (either via direct combat or White Arcane abilities).
+   * Resolves a perpendicular side-step square for Phase 3 (Imperfect Fallen) dodge.
+   * Prefers empty adjacent squares perpendicular to [attackerFrom] -> [bossCell], then other open neighbors.
+   */
+  private fun resolveSideStepCell(
+    state: MultiSnapshot,
+    grid: List<List<Piece?>>,
+    bossCell: BoardCell,
+    attackerFrom: BoardCell?,
+    nowMs: Long,
+  ): BoardCell? {
+    val ar = if (attackerFrom != null) (bossCell.row - attackerFrom.row).sign else -1
+    val ac = if (attackerFrom != null) (bossCell.col - attackerFrom.col).sign else 0
+
+    val priorityOffsets = mutableListOf<Pair<Int, Int>>()
+    if (ar == 0 && ac == 0) {
+      priorityOffsets += listOf(0 to -1, 0 to 1, -1 to 0, 1 to 0, -1 to -1, -1 to 1, 1 to -1, 1 to 1)
+    } else if (ar == 0 || ac == 0) {
+      // Orthogonal attack -> perpendicular side-steps first, then diagonals sideways
+      priorityOffsets += listOf(-ac to ar, ac to -ar)
+      priorityOffsets += listOf((-ac + ar).coerceIn(-1, 1) to (ar + ac).coerceIn(-1, 1))
+      priorityOffsets += listOf((ac + ar).coerceIn(-1, 1) to (-ar + ac).coerceIn(-1, 1))
+    } else {
+      // Diagonal attack -> perpendicular diagonal & flanking orthogonal steps
+      priorityOffsets += listOf(-ar to ac, ar to -ac, 0 to -ac, -ar to 0, 0 to ac, ar to 0)
+    }
+    // Append all remaining 8 neighbors in deterministic order
+    for (dr in -1..1) {
+      for (dc in -1..1) {
+        if ((dr != 0 || dc != 0) && (dr to dc) !in priorityOffsets) {
+          priorityOffsets.add(dr to dc)
+        }
+      }
+    }
+
+    for ((dr, dc) in priorityOffsets) {
+      val nr = bossCell.row + dr
+      val nc = bossCell.col + dc
+      if (!inBounds(nr, nc)) continue
+      val cand = BoardCell(nr, nc)
+      if (grid[nr][nc] == null && !isWithered(state, cand, nowMs)) {
+        return cand
+      }
+    }
+    return attackerFrom?.takeIf { inBounds(it.row, it.col) && !isWithered(state, it, nowMs) }
+  }
+
+  /**
+   * Handles Boss defeat or Phase 1 -> Phase 2 (Apotheosis, 3 HP) -> Phase 3 (Imperfect Fallen, 1 HP + 5 dodges)
+   * transitions whenever Boss HP changes.
    */
   fun checkBossDefeatOrPhaseTransition(state: MultiSnapshot): MultiSnapshot {
     if (state.gameMode != GameMode.JUGGERNAUT || state.isTerminal) return state
@@ -521,38 +617,87 @@ object JuggernautEngine {
     if (bossMeta.hp > 0) return state
 
     val nextSeq = state.vfxSeq + 1L
-    return if (state.juggernautPhase < 2) {
-      val grid = state.board.map { it.toMutableList() }.toMutableList()
-      val nextMeta = state.cellMeta.toMutableMap()
-      placeApotheosisAtMiddleTop(state, grid, nextMeta, bossCell, bossMeta, System.currentTimeMillis())
-      state.copy(
-        board = grid.map { it.toList() },
-        cellMeta = nextMeta.toMap(),
-        juggernautPhase = 2,
-        turn = PieceColor.BLACK,
-        abilitiesUsedThisTurn = 0,
-        bonusAbilitiesThisTurn = 0,
-        summonedThisTurn = false,
-        scourgeFireTurns = emptyMap(),
-        witheredUntilMs = emptyMap(),
-        juggernautSkillCooldowns = emptyMap(),
-        apotheosisSkillCooldowns = emptyMap(),
-        activeOrbCell = null,
-        orbTetheredCells = emptySet(),
-        lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, APOTHEOSIS_HOME_CELL, APOTHEOSIS_MAX_HP),
-        vfxSeq = nextSeq,
-      )
-    } else {
-      val grid = state.board.map { it.toMutableList() }.toMutableList()
-      grid[bossCell.row][bossCell.col] = null
-      val nextMeta = state.cellMeta.toMutableMap().apply { remove(bossCell) }
-      state.copy(
-        board = grid.map { it.toList() },
-        cellMeta = nextMeta.toMap(),
-        winner = PieceColor.WHITE,
-        lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, bossCell, 0),
-        vfxSeq = nextSeq,
-      )
+    val nowMs = System.currentTimeMillis()
+    return when {
+      state.juggernautPhase < 2 -> {
+        val grid = state.board.map { it.toMutableList() }.toMutableList()
+        val nextMeta = state.cellMeta.toMutableMap()
+        placeApotheosisAtMiddleTop(state, grid, nextMeta, bossCell, bossMeta, nowMs)
+        state.copy(
+          board = grid.map { it.toList() },
+          cellMeta = nextMeta.toMap(),
+          juggernautPhase = 2,
+          juggernautDodgesRemaining = 0,
+          turn = PieceColor.BLACK,
+          abilitiesUsedThisTurn = 0,
+          bonusAbilitiesThisTurn = 0,
+          summonedThisTurn = false,
+          scourgeFireTurns = emptyMap(),
+          witheredUntilMs = emptyMap(),
+          juggernautSkillCooldowns = emptyMap(),
+          apotheosisSkillCooldowns = emptyMap(),
+          activeOrbCell = null,
+          orbTetheredCells = emptySet(),
+          lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, APOTHEOSIS_HOME_CELL, APOTHEOSIS_MAX_HP),
+          vfxSeq = nextSeq,
+        )
+      }
+      state.juggernautPhase == 2 -> {
+        // Phase 2 defeated -> Phase 3 (Imperfect Fallen): 1 HP, 5 non-regenerating dodges!
+        val nextMeta = state.cellMeta.toMutableMap()
+        nextMeta[bossCell] = bossMeta.copy(hp = IMPERFECT_FALLEN_MAX_HP)
+        state.copy(
+          cellMeta = nextMeta.toMap(),
+          juggernautPhase = 3,
+          juggernautDodgesRemaining = IMPERFECT_FALLEN_DODGES,
+          turn = PieceColor.BLACK,
+          abilitiesUsedThisTurn = 0,
+          bonusAbilitiesThisTurn = 0,
+          summonedThisTurn = false,
+          apotheosisSkillCooldowns = emptyMap(),
+          lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, bossCell, IMPERFECT_FALLEN_MAX_HP),
+          vfxSeq = nextSeq,
+        )
+      }
+      state.juggernautDodgesRemaining > 0 -> {
+        // In Phase 3, if an Arcane ability drops Boss HP while dodges remain -> consume 1 dodge & side-step cleanly!
+        val nextDodges = state.juggernautDodgesRemaining - 1
+        val grid = state.board.map { it.toMutableList() }.toMutableList()
+        val nextMeta = state.cellMeta.toMutableMap()
+        val sideStep = resolveSideStepCell(state, grid, bossCell, null, nowMs) ?: bossCell
+        if (sideStep != bossCell) {
+          grid[bossCell.row][bossCell.col] = null
+          nextMeta.remove(bossCell)
+          grid[sideStep.row][sideStep.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+        }
+        nextMeta[sideStep] = bossMeta.copy(hp = IMPERFECT_FALLEN_MAX_HP)
+        state.copy(
+          board = grid.map { it.toList() },
+          cellMeta = nextMeta.toMap(),
+          juggernautDodgesRemaining = nextDodges,
+          lastJuggernautDodgeVfx = JuggernautDodgeVfxEvent(
+            id = nextSeq,
+            fromBossCell = bossCell,
+            sideStepToCell = sideStep,
+            attackerFromCell = bossCell,
+            attackerToCell = bossCell,
+            remainingDodges = nextDodges,
+          ),
+          vfxSeq = nextSeq,
+        )
+      }
+      else -> {
+        val grid = state.board.map { it.toMutableList() }.toMutableList()
+        grid[bossCell.row][bossCell.col] = null
+        val nextMeta = state.cellMeta.toMutableMap().apply { remove(bossCell) }
+        state.copy(
+          board = grid.map { it.toList() },
+          cellMeta = nextMeta.toMap(),
+          winner = PieceColor.WHITE,
+          lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, bossCell, 0),
+          vfxSeq = nextSeq,
+        )
+      }
     }
   }
 
@@ -629,20 +774,88 @@ object JuggernautEngine {
 
     val targetPiece = grid[move.to.row][move.to.col]
 
-    // 2. White attacking the Juggernaut deals 1 HP damage
+    // 2. White attacking the Juggernaut
     if (targetPiece?.type == PieceType.JUGGERNAUT && mover.color == PieceColor.WHITE) {
       val bossMax = maxHpForPhase(state.juggernautPhase)
       val bossMeta = meta[move.to] ?: PieceMeta(hp = bossMax)
+
+      // Phase 3 (Imperfect Fallen): if dodges remain (> 0), Boss side-steps & White attacker occupies Boss's old square!
+      if (state.juggernautPhase >= 3 && state.juggernautDodgesRemaining > 0) {
+        val nextDodges = state.juggernautDodgesRemaining - 1
+        val sideStep = resolveSideStepCell(state, grid, move.to, move.from, nowMs) ?: move.from
+        val placedMover = move.promotion?.let { Piece(mover.color, it) } ?: mover
+        grid[move.from.row][move.from.col] = null
+        meta.remove(move.from)
+
+        if (sideStep == move.from) {
+          // Boxed-in fallback: swaps square with attacker's vacated spot
+          grid[move.to.row][move.to.col] = placedMover
+          meta[move.to] = fromMeta.copy(prevSpot = move.from)
+          grid[move.from.row][move.from.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+          meta[move.from] = bossMeta.copy(hp = IMPERFECT_FALLEN_MAX_HP)
+        } else {
+          grid[move.to.row][move.to.col] = placedMover
+          meta[move.to] = fromMeta.copy(prevSpot = move.from)
+          grid[sideStep.row][sideStep.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+          meta[sideStep] = bossMeta.copy(hp = IMPERFECT_FALLEN_MAX_HP)
+        }
+
+        if (nextTethers.remove(move.from) && activeOrb != null) {
+          val dist = maxOf(abs(move.to.row - activeOrb.row), abs(move.to.col - activeOrb.col))
+          if (dist > ORB_ZAP_RANGE) {
+            nextVfxSeq += 1L
+            lastOrbDisconnect = OrbDisconnectVfxEvent(nextVfxSeq, activeOrb, move.from, move.to)
+          } else {
+            nextTethers.add(move.to)
+          }
+        }
+        nextVfxSeq += 1L
+        val dodgeEvent =
+          JuggernautDodgeVfxEvent(
+            id = nextVfxSeq,
+            fromBossCell = move.to,
+            sideStepToCell = sideStep,
+            attackerFromCell = move.from,
+            attackerToCell = move.to,
+            remainingDodges = nextDodges,
+          )
+        val postDodgeBoard = grid.map { it.toList() }
+        val cooledMeta = MultiplayerChessEngine.tickCooldownsForMover(
+          MultiplayerChessEngine.tickHorseRegenForMover(meta, postDodgeBoard, mover.color),
+          postDodgeBoard,
+          mover.color,
+        )
+        return finishTurn(
+          state = state.copy(
+            juggernautDodgesRemaining = nextDodges,
+            activeOrbCell = activeOrb,
+            orbTetheredCells = nextTethers,
+            lastOrbDisconnectVfx = lastOrbDisconnect,
+            lastJuggernautDodgeVfx = dodgeEvent,
+          ),
+          board = postDodgeBoard,
+          meta = cooledMeta.toMutableMap(),
+          lastFrom = move.from,
+          lastTo = move.to,
+          vfxSeq = nextVfxSeq,
+          lastHit = lastHit,
+          lastIllusionTrigger = lastIllusionTrigger,
+          winnerOverride = null,
+          nowMs = nowMs,
+        )
+      }
+
       val nextHp = (bossMeta.hp - 1).coerceAtLeast(0)
       nextVfxSeq += 1L
 
       if (nextHp <= 0 && state.juggernautPhase < 2) {
-        // Phase 1 defeated -> Boss evolves into Phase 2 (Apotheosis, stationary at middle top (0,4), 3 HP)!
+        // Phase 1 defeated -> Boss evolves into Phase 2 (Apotheosis, 3 HP, center-displaced (3,4))!
         placeApotheosisAtMiddleTop(state, grid, meta, move.to, bossMeta, nowMs)
         lastHit = JuggernautHitVfxEvent(nextVfxSeq, APOTHEOSIS_HOME_CELL, APOTHEOSIS_MAX_HP)
         val awakenedState =
           state.copy(
             juggernautPhase = 2,
+            juggernautDodgesRemaining = 0,
             scourgeFireTurns = emptyMap(),
             witheredUntilMs = emptyMap(),
             juggernautSkillCooldowns = emptyMap(),
@@ -663,8 +876,47 @@ object JuggernautEngine {
           winnerOverride = null,
           nowMs = nowMs,
         )
+      } else if (nextHp <= 0 && state.juggernautPhase == 2) {
+        // Phase 2 defeated -> Boss awakens into Phase 3 (Imperfect Fallen: 1 HP, 5 non-regenerating dodges)!
+        meta[move.to] = bossMeta.copy(hp = IMPERFECT_FALLEN_MAX_HP)
+        lastHit = JuggernautHitVfxEvent(nextVfxSeq, move.to, IMPERFECT_FALLEN_MAX_HP)
+
+        var bounceTo = resolveReturnHomeCell(state, grid, meta, mover, move.from, nowMs)
+        if (bounceTo != move.from) {
+          grid[move.from.row][move.from.col] = null
+          meta.remove(move.from)
+          grid[bounceTo.row][bounceTo.col] = mover
+          meta[bounceTo] = fromMeta.copy(prevSpot = move.from)
+        }
+        val postTransitionBoard = grid.map { it.toList() }
+        val cooledMeta = MultiplayerChessEngine.tickCooldownsForMover(
+          MultiplayerChessEngine.tickHorseRegenForMover(meta, postTransitionBoard, mover.color),
+          postTransitionBoard,
+          mover.color,
+        )
+        val phase3State =
+          state.copy(
+            juggernautPhase = 3,
+            juggernautDodgesRemaining = IMPERFECT_FALLEN_DODGES,
+            apotheosisSkillCooldowns = emptyMap(),
+            activeOrbCell = activeOrb,
+            orbTetheredCells = nextTethers,
+            lastOrbDisconnectVfx = lastOrbDisconnect,
+          )
+        return finishTurn(
+          state = phase3State,
+          board = postTransitionBoard,
+          meta = cooledMeta.toMutableMap(),
+          lastFrom = move.from,
+          lastTo = bounceTo,
+          vfxSeq = nextVfxSeq,
+          lastHit = lastHit,
+          lastIllusionTrigger = lastIllusionTrigger,
+          winnerOverride = null,
+          nowMs = nowMs,
+        )
       } else if (nextHp <= 0) {
-        // Phase 2 defeated -> White wins!
+        // Phase 3 defeated (0 dodges remaining & 1 -> 0 HP) -> White wins!
         lastHit = JuggernautHitVfxEvent(nextVfxSeq, move.to, 0)
         grid[move.to.row][move.to.col] = move.promotion?.let { Piece(mover.color, it) } ?: mover
         grid[move.from.row][move.from.col] = null
@@ -1141,9 +1393,8 @@ object JuggernautEngine {
 
   /**
    * Apotheosis (Phase 2) Skill 1: Damned
-   * - Cleaves half the chessboard in two (4×8 Left cols 0..3 or Right cols 4..7), eliminating White pieces inside except Queen or King.
-   * - Fires 3–6 randomized Demon Snipes at randomized intervals (black & red impact frame),
-   *   excluding Queen, King, and Rook (and Enhanced Rook).
+   * Fires 6–7 randomized Crimson Snipes at staggered intervals (Black & Red Impact Frame),
+   * excluding Queen, King, and Rook (and Enhanced Rook). No longer halves the chessboard.
    */
   fun executeDamned(
     state: MultiSnapshot,
@@ -1157,28 +1408,7 @@ object JuggernautEngine {
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
     val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
 
-    // Divide the chessboard into two 4x8 halves along center seam (Left 0..3 or Right 4..7)
-    val halvedCols = if (rng.nextBoolean()) setOf(0, 1, 2, 3) else setOf(4, 5, 6, 7)
-
-    // 1. Halve the chosen half of the chessboard (except Queen or King)
-    for (r in 0 until BOARD_SIZE) {
-      for (c in halvedCols) {
-        val cell = BoardCell(r, c)
-        val occ = grid[r][c] ?: continue
-        if (occ.color != PieceColor.WHITE) continue
-        if (occ.type == PieceType.KING || occ.type == PieceType.QUEEN) continue
-        val prevMeta = meta[cell]
-        if (prevMeta?.secondLife == true) {
-          meta[cell] = prevMeta.copy(secondLife = false, hpFloat = 1f)
-          continue
-        }
-        recordFallenWhitePiece(deadPieces, deadPawns, cell, occ, prevMeta)
-        grid[r][c] = null
-        meta.remove(cell)
-      }
-    }
-
-    // 2. Demon Snipes (randomized 3..6 at randomized intervals), excluding Queen, King, and Rook!
+    // Crimson Snipes (randomized 6..7 at randomized intervals), excluding Queen, King, and Rook!
     val snipePool = mutableListOf<BoardCell>()
     for (r in 0 until BOARD_SIZE) {
       for (c in 0 until BOARD_SIZE) {
@@ -1197,14 +1427,14 @@ object JuggernautEngine {
       }
     }
 
-    val desiredSnipes = rng.nextInt(3, 7) // 3..6 Demon Snipes
+    val desiredSnipes = rng.nextInt(6, 8) // 6..7 Crimson Snipes
     val chosenSnipes = snipePool.shuffled(rng).take(desiredSnipes)
     val strikes = mutableListOf<DamnedSnipeStrike>()
 
     val rawDelays =
       List(chosenSnipes.size) { idx ->
         if (chosenSnipes.size == 1) 0.14f
-        else (0.06f + idx * (0.64f / chosenSnipes.size) + rng.nextFloat() * 0.08f).coerceIn(0.05f, 0.74f)
+        else (0.05f + idx * (0.68f / chosenSnipes.size) + rng.nextFloat() * 0.06f).coerceIn(0.05f, 0.76f)
       }.sorted()
 
     chosenSnipes.forEachIndexed { idx, cell ->
@@ -1233,7 +1463,7 @@ object JuggernautEngine {
           id = nextSeq,
           bossCell = bossCell,
           splitRows = emptySet(),
-          halvedCols = halvedCols,
+          halvedCols = emptySet(),
           strikes = strikes,
         ),
       ),
@@ -1250,8 +1480,8 @@ object JuggernautEngine {
   }
 
   /**
-   * Apotheosis (Phase 2) Skill 2: Effort — tick damage during live 2.0s hold-and-drag beam.
-   * Deals 0.25 dmg per 0.5s tick to White pieces touched without ending the turn until finishEffortBeam().
+   * Apotheosis (Phase 2) Skill 2: Effort — tick damage during live 4.0s hold-and-drag rainbow laser.
+   * Deals 0.5 dmg per 0.5s tick to White pieces touched without ending the turn until finishEffortBeam().
    */
   fun applyEffortBeamTick(
     state: MultiSnapshot,
@@ -1316,7 +1546,7 @@ object JuggernautEngine {
     )
   }
 
-  /** Completes Effort after the 2s hold-drag ends, applying cooldown and ending Black's turn. */
+  /** Completes Effort after the 4s rainbow laser ends, applying cooldown and ending Black's turn. */
   fun finishEffortBeam(state: MultiSnapshot): MultiSnapshot {
     if (state.gameMode != GameMode.JUGGERNAUT || state.isTerminal) return state
     val bossCell = findBossCell(state.board)
@@ -1333,6 +1563,177 @@ object JuggernautEngine {
       lastIllusionTrigger = state.lastIllusionTriggeredVfx,
       winnerOverride = state.winner,
       skipApotheosisCooldownTickFor = ApotheosisSkill.EFFORT,
+    )
+  }
+
+  /**
+   * Apotheosis (Phase 2) Skill 3: Dominion
+   * Summons two floating Rainbow Crystals flanking the Juggernaut and fires up to 2 rainbow snipes with staggered intervals.
+   */
+  fun executeDominion(
+    state: MultiSnapshot,
+    rng: Random = Random.Default,
+  ): MultiSnapshot? {
+    if (!canUseApotheosisSkill(state, ApotheosisSkill.DOMINION)) return null
+    val bossCell = findBossCell(state.board) ?: return null
+
+    val grid = state.board.map { it.toMutableList() }.toMutableList()
+    val meta = state.cellMeta.toMutableMap()
+    val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+
+    val pool = mutableListOf<BoardCell>()
+    for (r in 0 until BOARD_SIZE) {
+      for (c in 0 until BOARD_SIZE) {
+        val occ = grid[r][c] ?: continue
+        if (occ.color != PieceColor.WHITE) continue
+        if (occ.type == PieceType.KING || occ.type == PieceType.QUEEN || occ.type == PieceType.BARRICADE) {
+          continue
+        }
+        pool.add(BoardCell(r, c))
+      }
+    }
+
+    val chosen = pool.shuffled(rng).take(2)
+    val strikes = mutableListOf<DamnedSnipeStrike>()
+    val delays = listOf(0.22f, 0.56f)
+
+    chosen.forEachIndexed { idx, cell ->
+      val occ = grid[cell.row][cell.col]
+      val prevMeta = meta[cell]
+      if (occ != null && prevMeta?.secondLife == true) {
+        meta[cell] = prevMeta.copy(secondLife = false, hpFloat = 1f)
+      } else if (occ != null) {
+        recordFallenWhitePiece(deadPieces, deadPawns, cell, occ, prevMeta)
+        grid[cell.row][cell.col] = null
+        meta.remove(cell)
+      }
+      strikes.add(DamnedSnipeStrike(targetCell = cell, delayFraction = delays.getOrElse(idx) { 0.45f }))
+    }
+
+    val nextSeq = state.vfxSeq + 1L
+    val nextCds = state.apotheosisSkillCooldowns.toMutableMap()
+    nextCds[ApotheosisSkill.DOMINION] = ApotheosisSkill.DOMINION.cooldown
+
+    return finishTurn(
+      state = state.copy(
+        apotheosisSkillCooldowns = nextCds,
+        deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = deadPieces.mapValues { it.value.toList() },
+        lastDominionVfx = DominionVfxEvent(
+          id = nextSeq,
+          bossCell = bossCell,
+          strikes = strikes,
+        ),
+      ),
+      board = grid.map { it.toList() },
+      meta = meta,
+      lastFrom = bossCell,
+      lastTo = bossCell,
+      vfxSeq = nextSeq,
+      lastHit = state.lastJuggernautHitVfx,
+      lastIllusionTrigger = state.lastIllusionTriggeredVfx,
+      winnerOverride = null,
+      skipApotheosisCooldownTickFor = ApotheosisSkill.DOMINION,
+    )
+  }
+
+  /** Valid target cells for Phase 3 (Imperfect Fallen) sole ability Pierce: any cell except the boss itself. */
+  fun pierceTargetCells(state: MultiSnapshot): Set<BoardCell> {
+    val bossCell = findBossCell(state.board) ?: return emptySet()
+    val out = HashSet<BoardCell>(BOARD_SIZE * BOARD_SIZE)
+    for (r in 0 until BOARD_SIZE) {
+      for (c in 0 until BOARD_SIZE) {
+        val cell = BoardCell(r, c)
+        if (cell != bossCell) out.add(cell)
+      }
+    }
+    return out
+  }
+
+  /**
+   * Imperfect Fallen (Phase 3) Sole Ability: Pierce
+   * Manifests one gray diamond and hurls it at high speed into [targetCell], eliminating every White piece along its trajectory & destination.
+   */
+  fun executePierce(
+    state: MultiSnapshot,
+    targetCell: BoardCell,
+  ): MultiSnapshot? {
+    if (!canUseImperfectFallenSkill(state)) return null
+    val bossCell = findBossCell(state.board) ?: return null
+    if (!inBounds(targetCell.row, targetCell.col) || targetCell == bossCell) return null
+
+    // Supercover grid trace from bossCell center to targetCell center (includes all cells pierced along the high-speed throw)
+    val x0 = bossCell.col + 0.5f
+    val y0 = bossCell.row + 0.5f
+    val x1 = targetCell.col + 0.5f
+    val y1 = targetCell.row + 0.5f
+    val dist = hypot(x1 - x0, y1 - y0).coerceAtLeast(0.5f)
+    val samples = (dist * 8f).toInt().coerceAtLeast(16)
+    val pathCells = linkedSetOf<BoardCell>()
+    val ux = (x1 - x0) / dist
+    val uy = (y1 - y0) / dist
+    for (s in 1..samples) {
+      val t = s.toFloat() / samples
+      val px = x0 + (x1 - x0) * t
+      val py = y0 + (y1 - y0) * t
+      val r = py.toInt().coerceIn(0, BOARD_SIZE - 1)
+      val c = px.toInt().coerceIn(0, BOARD_SIZE - 1)
+      val cell = BoardCell(r, c)
+      if (cell != bossCell) {
+        val perp = abs((c + 0.5f - x0) * uy - (r + 0.5f - y0) * ux)
+        if (cell == targetCell || perp <= 0.58f) {
+          pathCells.add(cell)
+        }
+      }
+    }
+    pathCells.add(targetCell)
+
+    val grid = state.board.map { it.toMutableList() }.toMutableList()
+    val meta = state.cellMeta.toMutableMap()
+    val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
+    var winner: PieceColor? = state.winner
+    val piercedCells = mutableListOf<BoardCell>()
+
+    for (cell in pathCells) {
+      val occ = grid[cell.row][cell.col] ?: continue
+      if (occ.color != PieceColor.WHITE) continue
+      if (occ.type == PieceType.BARRICADE || occ.type == PieceType.WALL || occ.type == PieceType.GATE) continue
+      val curMeta = meta[cell]
+      piercedCells.add(cell)
+      if (curMeta?.secondLife == true) {
+        meta[cell] = curMeta.copy(secondLife = false, hpFloat = 1f)
+      } else {
+        recordFallenWhitePiece(deadPieces, deadPawns, cell, occ, curMeta)
+        grid[cell.row][cell.col] = null
+        meta.remove(cell)
+        if (occ.type == PieceType.KING) {
+          winner = PieceColor.BLACK
+        }
+      }
+    }
+
+    val nextSeq = state.vfxSeq + 1L
+    return finishTurn(
+      state = state.copy(
+        deadPawnRecords = deadPawns.mapValues { it.value.toList() },
+        deadPieceRecords = deadPieces.mapValues { it.value.toList() },
+        lastPierceVfx = PierceVfxEvent(
+          id = nextSeq,
+          fromCell = bossCell,
+          targetCell = targetCell,
+          piercedCells = if (piercedCells.isEmpty()) listOf(targetCell) else piercedCells,
+        ),
+      ),
+      board = grid.map { it.toList() },
+      meta = meta,
+      lastFrom = bossCell,
+      lastTo = bossCell,
+      vfxSeq = nextSeq,
+      lastHit = state.lastJuggernautHitVfx,
+      lastIllusionTrigger = state.lastIllusionTriggeredVfx,
+      winnerOverride = winner,
     )
   }
 

@@ -219,7 +219,7 @@ class ChessEngineTest {
     assertEquals(1, snap.cellMeta[apotheosisHome]?.hp)
     assertEquals(PieceType.QUEEN, snap.board[7][3]?.type)
 
-    // Walk Queen (7,3)->(3,3)->(3,4) for 3rd fatal hit -> White wins!
+    // Walk Queen (7,3)->(3,3)->(3,4) for 3rd Phase 2 hit (1->0) -> Awakens Phase 3 (Imperfect Fallen, 1 HP, 5 non-regenerating dodges)!
     snap = snap.copy(turn = PieceColor.WHITE)
     snap = MultiplayerChessEngine.applyMove(
       snap,
@@ -230,8 +230,55 @@ class ChessEngineTest {
       snap,
       MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 3)).first { it.to == apotheosisHome },
     )
+    assertNull(snap.winner)
+    assertEquals(3, snap.juggernautPhase)
+    assertEquals(1, snap.cellMeta[apotheosisHome]?.hp)
+    assertEquals(5, snap.juggernautDodgesRemaining)
+    assertEquals(PieceType.QUEEN, snap.board[7][3]?.type)
+
+    // Verify all 5 Phase 3 dodges side-step Boss, let attacker occupy Boss's old square, and NEVER regenerate; 6th hit wins!
+    var bossCell = com.example.chess.JuggernautEngine.findBossCell(snap.board)!!
+    var queenCell = BoardCell(7, 3)
+    for (dodgeNum in 1..5) {
+      // Position White Queen cleanly along rank/file/diag or just move Queen directly onto a clear line to bossCell via clean board move:
+      val attackMove = MultiplayerChessEngine.legalMovesFrom(snap.copy(turn = PieceColor.WHITE), queenCell).firstOrNull { it.to == bossCell }
+        ?: run {
+          // Step Queen to a shared rank/file first if needed, then hit
+          val prep = MultiplayerChessEngine.legalMovesFrom(snap.copy(turn = PieceColor.WHITE), queenCell)
+            .first { cand ->
+              cand.to.row == bossCell.row || cand.to.col == bossCell.col ||
+                kotlin.math.abs(cand.to.row - bossCell.row) == kotlin.math.abs(cand.to.col - bossCell.col)
+            }
+          snap = MultiplayerChessEngine.applyMove(snap.copy(turn = PieceColor.WHITE), prep)
+          queenCell = prep.to
+          MultiplayerChessEngine.legalMovesFrom(snap.copy(turn = PieceColor.WHITE), queenCell).first { it.to == bossCell }
+        }
+      snap = MultiplayerChessEngine.applyMove(snap.copy(turn = PieceColor.WHITE), attackMove)
+      assertNull(snap.winner)
+      assertEquals(5 - dodgeNum, snap.juggernautDodgesRemaining)
+      assertEquals(PieceType.QUEEN, snap.board[bossCell.row][bossCell.col]?.type)
+      val newBoss = com.example.chess.JuggernautEngine.findBossCell(snap.board)!!
+      assertTrue(newBoss != bossCell)
+      assertEquals(1, snap.cellMeta[newBoss]?.hp)
+      assertNotNull(snap.lastJuggernautDodgeVfx)
+      queenCell = bossCell
+      bossCell = newBoss
+    }
+    assertEquals(0, snap.juggernautDodgesRemaining)
+
+    // Wait a turn to confirm dodges NEVER regenerate
+    snap = snap.copy(turn = PieceColor.WHITE)
+    val finalAttack = MultiplayerChessEngine.legalMovesFrom(snap, queenCell).firstOrNull { it.to == bossCell }
+      ?: run {
+        val prep = MultiplayerChessEngine.legalMovesFrom(snap, queenCell)
+          .first { cand -> cand.to.row == bossCell.row || cand.to.col == bossCell.col }
+        snap = MultiplayerChessEngine.applyMove(snap, prep)
+        queenCell = prep.to
+        MultiplayerChessEngine.legalMovesFrom(snap.copy(turn = PieceColor.WHITE), queenCell).first { it.to == bossCell }
+      }
+    snap = MultiplayerChessEngine.applyMove(snap.copy(turn = PieceColor.WHITE), finalAttack)
     assertEquals(PieceColor.WHITE, snap.winner)
-    assertEquals(PieceType.QUEEN, snap.board[3][4]?.type)
+    assertEquals(PieceType.QUEEN, snap.board[bossCell.row][bossCell.col]?.type)
   }
 
   @Test
@@ -495,25 +542,18 @@ class ChessEngineTest {
         turn = PieceColor.BLACK,
       )
 
-    // 1. Damned halves half the chessboard vertically (cols 0..3 or 4..7, sparing Q/K) and fires 3..6 Demon Snipes (sparing Q/K/R)
+    // 1. Damned NO LONGER halves the chessboard; instead fires 6..7 Crimson Snipes (sparing Q/K/R)
     val afterDamned = com.example.chess.JuggernautEngine.executeDamned(snap, kotlin.random.Random(99))!!
     val damnedVfx = afterDamned.lastDamnedVfx!!
     assertTrue(damnedVfx.splitRows.isEmpty())
-    assertTrue(damnedVfx.halvedCols == setOf(0, 1, 2, 3) || damnedVfx.halvedCols == setOf(4, 5, 6, 7))
-    // Every non-Queen, non-King White piece in halvedCols was erased
-    for (r in 0..7) {
-      for (c in damnedVfx.halvedCols) {
-        val rem = afterDamned.board[r][c]
-        if (rem != null && rem.color == PieceColor.WHITE) {
-          assertTrue(rem.type == PieceType.QUEEN || rem.type == PieceType.KING)
-        }
-      }
-    }
-    // Queen & King survive regardless of which half was cleaved
+    assertTrue(damnedVfx.halvedCols.isEmpty())
+    // Queen, King, and Rooks survive unconditionally
     assertEquals(PieceType.QUEEN, afterDamned.board[4][3]?.type)
     assertEquals(PieceType.KING, afterDamned.board[4][5]?.type)
-    // Demon Snipes fire 3..6 strikes and never hit Queen, King, or Rooks
-    assertTrue(damnedVfx.strikes.size in 3..6)
+    assertEquals(PieceType.ROOK, afterDamned.board[7][0]?.type)
+    assertEquals(PieceType.ROOK, afterDamned.board[7][7]?.type)
+    // Crimson Snipes fire 6..7 strikes and never hit Queen, King, or Rooks
+    assertTrue(damnedVfx.strikes.size in 6..7)
     val snipeCells = damnedVfx.strikes.map { it.targetCell }.toSet()
     assertFalse(BoardCell(4, 3) in snipeCells)
     assertFalse(BoardCell(4, 5) in snipeCells)
@@ -522,22 +562,20 @@ class ChessEngineTest {
     assertEquals(PieceColor.WHITE, afterDamned.turn)
     assertEquals(1, com.example.chess.ApotheosisSkill.DAMNED.cooldown)
     assertEquals(1, com.example.chess.ApotheosisSkill.EFFORT.cooldown)
+    assertEquals(2, com.example.chess.ApotheosisSkill.DOMINION.cooldown)
 
-    // 2. Effort deals 0.25 dmg per 0.5s tick -> 4 ticks eliminate a full-HP target cleanly, capped at 2.0s / 4 ticks in ViewModel
+    // 2. Effort lasts 4s and deals 0.5 dmg per 0.5s tick -> 2 ticks eliminate a full-HP target cleanly
     var effortSnap = snap.copy(turn = PieceColor.BLACK, apotheosisSkillCooldowns = emptyMap())
-    repeat(3) { idx ->
-      effortSnap =
-        com.example.chess.JuggernautEngine.applyEffortBeamTick(
-          effortSnap,
-          listOf(BoardCell(6, 0)),
-          0.1f,
-          0.8f,
-        )
-      val remaining = effortSnap.cellMeta[BoardCell(6, 0)]?.hpFloat ?: 1f
-      assertEquals(1f - 0.25f * (idx + 1), remaining, 0.01f)
-      assertEquals(PieceType.PAWN, effortSnap.board[6][0]?.type)
-    }
-    // 4th tick eliminates the pawn at (6,0)
+    effortSnap =
+      com.example.chess.JuggernautEngine.applyEffortBeamTick(
+        effortSnap,
+        listOf(BoardCell(6, 0)),
+        0.1f,
+        0.8f,
+      )
+    assertEquals(0.5f, effortSnap.cellMeta[BoardCell(6, 0)]?.hpFloat ?: 1f, 0.01f)
+    assertEquals(PieceType.PAWN, effortSnap.board[6][0]?.type)
+    // 2nd tick eliminates the pawn at (6,0)
     effortSnap =
       com.example.chess.JuggernautEngine.applyEffortBeamTick(
         effortSnap,
@@ -552,45 +590,48 @@ class ChessEngineTest {
       com.example.chess.ApotheosisSkill.EFFORT.cooldown,
       afterFinish.apotheosisSkillCooldowns[com.example.chess.ApotheosisSkill.EFFORT],
     )
-    // Verify alternating skill (DAMNED) is ready while EFFORT is on cooldown 1, then swaps back cleanly
-    val nextBlackTurn = afterFinish.copy(turn = PieceColor.BLACK)
-    assertTrue(com.example.chess.JuggernautEngine.canUseApotheosisSkill(nextBlackTurn, com.example.chess.ApotheosisSkill.DAMNED))
-    assertFalse(com.example.chess.JuggernautEngine.canUseApotheosisSkill(nextBlackTurn, com.example.chess.ApotheosisSkill.EFFORT))
+    // Verify Dominion fires up to 2 rainbow snipes & sets CD 2
+    val domReady = afterFinish.copy(turn = PieceColor.BLACK, apotheosisSkillCooldowns = emptyMap())
+    val afterDom = com.example.chess.JuggernautEngine.executeDominion(domReady, kotlin.random.Random(15))!!
+    val domVfx = afterDom.lastDominionVfx!!
+    assertTrue(domVfx.strikes.size in 1..2)
+    assertTrue(domVfx.strikes.all { afterDom.board[it.targetCell.row][it.targetCell.col] == null })
+    assertEquals(2, afterDom.apotheosisSkillCooldowns[com.example.chess.ApotheosisSkill.DOMINION])
   }
 
   @Test
-  fun juggernautPhase2_effortViewModel_enforcesMax4TicksAndFinish() {
-    val vm = ChessViewModel()
-    vm.startNewGame(gameMode = GameMode.JUGGERNAUT, arcaneMode = true)
-    // Advance directly to a Phase 2 Black turn via internal legal play: replace snapshot cleanly through 5+0? Use queen hits:
-    // Simpler: test ViewModel directly by setting up Phase 2 via 5 queen hits or checking trigger only when Phase 2 is reached
-    var s = vm.uiState.value.multiSnapshot
-    val grid = s.board.map { it.toMutableList() }.toMutableList()
-    grid[3][4] = Piece(PieceColor.WHITE, PieceType.QUEEN)
-    grid[6][4] = null
-    s = s.copy(board = grid.map { it.toList() })
-    // Hit boss 5 times via engine to verify ViewModel behavior if invoked; even cleaner: run 5 hits on fresh Juggernaut via legal steps:
-    var p = MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT)
-    val mod = p.board.map { it.toMutableList() }.toMutableList()
-    mod[3][4] = Piece(PieceColor.WHITE, PieceType.QUEEN)
-    mod[6][4] = null
-    mod[6][3] = null
-    mod[7][3] = null
-    p = p.copy(board = mod.map { it.toList() })
-    repeat(5) {
-      p = p.copy(turn = PieceColor.WHITE)
-      p = MultiplayerChessEngine.applyMove(
-        p,
-        MultiplayerChessEngine.legalMovesFrom(p, BoardCell(3, 4)).first { it.to == BoardCell(0, 4) },
+  fun juggernautPhase2_effortViewModel_4sDurationAndPhase3_pierceAbility() {
+    assertEquals(4000L, com.example.chess.JuggernautEngine.EFFORT_DURATION_MS)
+    assertEquals(0.5f, com.example.chess.JuggernautEngine.EFFORT_DAMAGE_PER_TICK, 0.001f)
+
+    // Phase 3 (Imperfect Fallen): sole ability Pierce hurls gray diamond to ANY cell and eliminates White pieces in path
+    val grid = List(8) { MutableList<Piece?>(8) { null } }
+    grid[3][4] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    grid[3][2] = Piece(PieceColor.WHITE, PieceType.PAWN)
+    grid[3][1] = Piece(PieceColor.WHITE, PieceType.ROOK)
+    grid[7][7] = Piece(PieceColor.WHITE, PieceType.KING)
+    val phase3Snap =
+      MultiplayerChessEngine.initialSnapshot(GameMode.JUGGERNAUT).copy(
+        board = grid.map { it.toList() },
+        cellMeta = mapOf(BoardCell(3, 4) to com.example.chess.PieceMeta(hp = 1)),
+        juggernautPhase = 3,
+        juggernautDodgesRemaining = 5,
+        turn = PieceColor.BLACK,
       )
-    }
-    assertEquals(2, p.juggernautPhase)
-    // Verify 4 ticks of 0.25 dmg deal exact 1.0 dmg max on a fresh piece in Effort
-    var tickState = p
-    repeat(4) {
-      tickState = com.example.chess.JuggernautEngine.applyEffortBeamTick(tickState, listOf(BoardCell(6, 0)), 0.05f, 0.75f)
-    }
-    assertNull(tickState.board[6][0])
+
+    assertTrue(com.example.chess.JuggernautEngine.canUseImperfectFallenSkill(phase3Snap))
+    assertFalse(com.example.chess.JuggernautEngine.canUseApotheosisSkill(phase3Snap, com.example.chess.ApotheosisSkill.DAMNED))
+    assertFalse(com.example.chess.JuggernautEngine.canUseSkill(phase3Snap, com.example.chess.JuggernautSkill.UNSTABLE_ORB))
+    assertEquals(63, com.example.chess.JuggernautEngine.pierceTargetCells(phase3Snap).size)
+
+    val afterPierce = com.example.chess.JuggernautEngine.executePierce(phase3Snap, BoardCell(3, 0))!!
+    assertNull(afterPierce.board[3][2])
+    assertNull(afterPierce.board[3][1])
+    assertNotNull(afterPierce.lastPierceVfx)
+    assertEquals(BoardCell(3, 0), afterPierce.lastPierceVfx?.targetCell)
+    assertEquals(PieceColor.WHITE, afterPierce.turn)
+    // Dodges remain 5 and never regenerate
+    assertEquals(5, afterPierce.juggernautDodgesRemaining)
   }
 
   @Test

@@ -802,6 +802,7 @@ private fun TwoPlayerBoardArea(
       onStartRogueHurl = { viewModel.startRogueHurl() },
       onSelectJuggernautSkill = { viewModel.startJuggernautSkill(it) },
       onSelectApotheosisSkill = { viewModel.triggerApotheosisSkill(it) },
+      onTriggerImperfectFallenPierce = { viewModel.triggerImperfectFallenPierce() },
       onEffortBeamTick = { hits, xN, yN -> viewModel.onEffortBeamTick(hits, xN, yN) },
       onEffortBeamFinish = { viewModel.onEffortBeamFinish() },
       onDismissAbilityMenu = { viewModel.dismissAbilityMenu() },

@@ -243,6 +243,15 @@ sealed interface PendingTargeting {
     override val chosenCells: Set<BoardCell>
       get() = emptySet()
   }
+
+  data class JuggernautPierceTarget(
+    val validCells: Set<BoardCell>,
+  ) : PendingTargeting {
+    override val candidateCells: Set<BoardCell>
+      get() = validCells
+    override val chosenCells: Set<BoardCell>
+      get() = emptySet()
+  }
 }
 
 fun PieceType.hasAbility(arcaneMode: Boolean = false): Boolean =
@@ -862,6 +871,12 @@ class ChessViewModel : ViewModel() {
       }
 
       is PendingTargeting.ApotheosisEffortBeam -> Unit
+
+      is PendingTargeting.JuggernautPierceTarget -> {
+        if (cell !in targeting.validCells) return
+        val updated = JuggernautEngine.executePierce(snap, cell)
+        if (updated != null) commitAbilitySnapshot(state, updated)
+      }
     }
   }
 
@@ -1576,7 +1591,28 @@ class ChessViewModel : ViewModel() {
           )
         }
       }
-      ApotheosisSkill.LOCKED -> Unit
+      ApotheosisSkill.DOMINION -> {
+        val updated = JuggernautEngine.executeDominion(snap) ?: return
+        commitAbilitySnapshot(state, updated)
+      }
+    }
+  }
+
+  fun triggerImperfectFallenPierce() {
+    val state = _uiState.value
+    val snap = state.multiSnapshot
+    if (!JuggernautEngine.canUseImperfectFallenSkill(snap) || state.isPaused) return
+    val validCells = JuggernautEngine.pierceTargetCells(snap)
+    if (validCells.isEmpty()) return
+    _uiState.update {
+      it.copy(
+        selectedCell = null,
+        legalMovesForSelection = emptyList(),
+        isCarriageUnloadRange = false,
+        carriageUnloadIndex = 0,
+        abilityMenuCell = null,
+        pendingTargeting = PendingTargeting.JuggernautPierceTarget(validCells = validCells),
+      )
     }
   }
 
@@ -1587,7 +1623,8 @@ class ChessViewModel : ViewModel() {
     if (state.pendingTargeting !is PendingTargeting.ApotheosisEffortBeam) return
     val now = System.currentTimeMillis()
     if (effortStartMs == 0L) effortStartMs = now
-    if (effortTicksApplied >= 4 || (now - effortStartMs) > JuggernautEngine.EFFORT_DURATION_MS) {
+    val maxTicks = (JuggernautEngine.EFFORT_DURATION_MS / JuggernautEngine.EFFORT_TICK_INTERVAL_MS).toInt().coerceAtLeast(1)
+    if (effortTicksApplied >= maxTicks || (now - effortStartMs) > JuggernautEngine.EFFORT_DURATION_MS) {
       onEffortBeamFinish()
       return
     }
@@ -1602,7 +1639,7 @@ class ChessViewModel : ViewModel() {
         showMatchOverview = if (updated.isTerminal) true else it.showMatchOverview,
       )
     }
-    if (effortTicksApplied >= 4 || updated.isTerminal) {
+    if (effortTicksApplied >= maxTicks || updated.isTerminal) {
       onEffortBeamFinish()
     }
   }

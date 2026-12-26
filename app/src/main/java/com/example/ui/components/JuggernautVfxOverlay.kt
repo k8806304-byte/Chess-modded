@@ -37,14 +37,17 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
 import com.example.chess.BoardCell
 import com.example.chess.DamnedVfxEvent
+import com.example.chess.DominionVfxEvent
 import com.example.chess.EaterVfxEvent
 import com.example.chess.EffortTickVfxEvent
 import com.example.chess.IllusionTriggeredVfxEvent
 import com.example.chess.IllusionaryBeamVfxEvent
+import com.example.chess.JuggernautDodgeVfxEvent
 import com.example.chess.JuggernautEngine
 import com.example.chess.JuggernautHitVfxEvent
 import com.example.chess.MultiSnapshot
 import com.example.chess.OrbDisconnectVfxEvent
+import com.example.chess.PierceVfxEvent
 import com.example.chess.ScourgeRecoilVfxEvent
 import com.example.chess.UnstableOrbVfxEvent
 import kotlin.math.PI
@@ -80,7 +83,10 @@ fun JuggernautVfxOverlay(
   val hitProgress = remember { Animatable(1f) }
   val illusionProgress = remember { Animatable(1f) }
   val damnedProgress = remember { Animatable(1f) }
+  val dominionProgress = remember { Animatable(1f) }
   val effortTickProgress = remember { Animatable(1f) }
+  val dodgeProgress = remember { Animatable(1f) }
+  val pierceProgress = remember { Animatable(1f) }
   val apotheosisTitleProgress = remember { Animatable(1f) }
 
   val orbEvent: UnstableOrbVfxEvent? = snapshot.lastUnstableOrbVfx
@@ -91,12 +97,16 @@ fun JuggernautVfxOverlay(
   val hitEvent: JuggernautHitVfxEvent? = snapshot.lastJuggernautHitVfx
   val illusionEvent: IllusionTriggeredVfxEvent? = snapshot.lastIllusionTriggeredVfx
   val damnedEvent: DamnedVfxEvent? = snapshot.lastDamnedVfx
+  val dominionEvent: DominionVfxEvent? = snapshot.lastDominionVfx
   val effortEvent: EffortTickVfxEvent? = snapshot.lastEffortTickVfx
+  val dodgeEvent: JuggernautDodgeVfxEvent? = snapshot.lastJuggernautDodgeVfx
+  val pierceEvent: PierceVfxEvent? = snapshot.lastPierceVfx
 
   val hasPersistentTethers = snapshot.activeOrbCell != null && snapshot.orbTetheredCells.isNotEmpty()
   val hasScourgeFire = snapshot.scourgeFireTurns.isNotEmpty()
   val hasWithered = snapshot.witheredUntilMs.isNotEmpty()
   val isApotheosis = snapshot.juggernautPhase >= 2
+  val isFallenPhase = snapshot.juggernautPhase >= 3
 
   var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
   LaunchedEffect(hasWithered) {
@@ -164,14 +174,32 @@ fun JuggernautVfxOverlay(
       damnedProgress.animateTo(1f, tween(durationMillis = 1280, easing = LinearEasing))
     }
   }
+  LaunchedEffect(dominionEvent?.id) {
+    if (dominionEvent != null) {
+      dominionProgress.snapTo(0f)
+      dominionProgress.animateTo(1f, tween(durationMillis = 1320, easing = LinearEasing))
+    }
+  }
   LaunchedEffect(effortEvent?.id) {
     if (effortEvent != null) {
       effortTickProgress.snapTo(0f)
       effortTickProgress.animateTo(1f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
     }
   }
-  LaunchedEffect(isApotheosis) {
-    if (isApotheosis) {
+  LaunchedEffect(dodgeEvent?.id) {
+    if (dodgeEvent != null) {
+      dodgeProgress.snapTo(0f)
+      dodgeProgress.animateTo(1f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
+    }
+  }
+  LaunchedEffect(pierceEvent?.id) {
+    if (pierceEvent != null) {
+      pierceProgress.snapTo(0f)
+      pierceProgress.animateTo(1f, tween(durationMillis = 580, easing = LinearEasing))
+    }
+  }
+  LaunchedEffect(snapshot.juggernautPhase) {
+    if (snapshot.juggernautPhase >= 2) {
       apotheosisTitleProgress.snapTo(0f)
       apotheosisTitleProgress.animateTo(1f, tween(durationMillis = 3200, easing = LinearEasing))
     } else {
@@ -194,7 +222,10 @@ fun JuggernautVfxOverlay(
       hitProgress.value < 1f ||
       illusionProgress.value < 1f ||
       damnedProgress.value < 1f ||
+      dominionProgress.value < 1f ||
       effortTickProgress.value < 1f ||
+      dodgeProgress.value < 1f ||
+      pierceProgress.value < 1f ||
       apotheosisTitleProgress.value < 1f
 
   if (!anyActive) return
@@ -869,7 +900,7 @@ fun JuggernautVfxOverlay(
 
           if (idx == 0) {
             val tag = textMeasurer.measure(
-              text = "DEMON SNIPE",
+              text = "CRIMSON SNIPE",
               style = TextStyle(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
@@ -889,7 +920,124 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 5. Phase 2 Apotheosis: Effort live continuous Prismatic Crystal Rainbow Laser (2s, 0.25 dmg per 0.5s)
+    // 4.5. Phase 2 Apotheosis Skill 3: Dominion (2 floating Rainbow Crystals flanking Boss + up to 2 rainbow snipes)
+    val domP = dominionProgress.value
+    if (dominionEvent != null && domP < 1f) {
+      val bossPt = centerOf(dominionEvent.bossCell)
+      val fade = when {
+        domP < 0.14f -> (domP / 0.14f).coerceIn(0f, 1f)
+        domP > 0.80f -> ((1f - domP) / 0.20f).coerceIn(0f, 1f)
+        else -> 1f
+      }
+      val floatY = sin(domP * 11f) * cellH * 0.08f
+      val crystalCenters = listOf(
+        Offset(bossPt.x - cellW * 0.96f, bossPt.y - cellH * 0.12f + floatY),
+        Offset(bossPt.x + cellW * 0.96f, bossPt.y - cellH * 0.12f - floatY),
+      )
+
+      crystalCenters.forEachIndexed { idx, cPt ->
+        val crystalScale = if (domP < 0.18f) (domP / 0.18f).coerceIn(0.2f, 1f) else 1f
+        // Rainbow aura halo behind crystal
+        drawCircle(
+          brush = Brush.sweepGradient(
+            colors = listOf(
+              Color(0xFFFF1744).copy(alpha = fade * 0.85f),
+              Color(0xFFFFEA00).copy(alpha = fade * 0.85f),
+              Color(0xFF00E676).copy(alpha = fade * 0.85f),
+              Color(0xFF00E5FF).copy(alpha = fade * 0.85f),
+              Color(0xFFD946EF).copy(alpha = fade * 0.85f),
+              Color(0xFFFF1744).copy(alpha = fade * 0.85f),
+            ),
+            center = cPt,
+          ),
+          radius = cellW * 0.36f * crystalScale,
+          center = cPt,
+          style = Stroke(width = 2.6f),
+        )
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.72f * fade), Color(0x4400E5FF), Color.Transparent),
+            center = cPt,
+            radius = cellW * 0.44f * crystalScale,
+          ),
+          radius = cellW * 0.44f * crystalScale,
+          center = cPt,
+        )
+        val cCol = if (idx == 0) Color(0xFF00E5FF) else Color(0xFFE879F9)
+        drawFacetedCrystalBlade(
+          root = Offset(cPt.x, cPt.y - cellH * 0.42f * crystalScale),
+          tip = Offset(cPt.x, cPt.y + cellH * 0.42f * crystalScale),
+          halfWidth = cellW * 0.20f * crystalScale,
+          lightColor = Color.White.copy(alpha = fade),
+          midColor = cCol.copy(alpha = fade),
+          deepColor = Color(0xFF7C3AED).copy(alpha = fade),
+          isDoubleTip = true,
+        )
+      }
+
+      val strikeWin = 0.34f
+      dominionEvent.strikes.forEachIndexed { idx, strike ->
+        val localT = ((domP - strike.delayFraction) / strikeWin).coerceIn(0f, 1f)
+        if (domP >= strike.delayFraction && localT < 1f) {
+          val origin = crystalCenters[idx % crystalCenters.size]
+          val dst = centerOf(strike.targetCell)
+          val sFade = (1f - localT).coerceIn(0f, 1f)
+          val rainbowLine = Brush.linearGradient(
+            colors = listOf(
+              Color.White.copy(alpha = sFade),
+              Color(0xFFFF1744).copy(alpha = sFade),
+              Color(0xFFFFEA00).copy(alpha = sFade),
+              Color(0xFF00E676).copy(alpha = sFade),
+              Color(0xFF00E5FF).copy(alpha = sFade),
+              Color(0xFFD946EF).copy(alpha = sFade),
+            ),
+            start = origin,
+            end = dst,
+          )
+          drawLine(
+            brush = rainbowLine,
+            start = origin,
+            end = dst,
+            strokeWidth = cellW * 0.28f * sFade + 3f,
+            cap = StrokeCap.Round,
+          )
+          drawLine(
+            color = Color.White.copy(alpha = sFade),
+            start = origin,
+            end = dst,
+            strokeWidth = cellW * 0.08f * sFade + 1.5f,
+            cap = StrokeCap.Round,
+          )
+          drawPrismaticCrystalImpact(
+            center = dst,
+            cellW = cellW,
+            progress = localT,
+            isLiveTip = false,
+            phase = phase + idx * 1.3f,
+          )
+          if (idx == 0) {
+            val tag = textMeasurer.measure(
+              text = "DOMINION",
+              style = TextStyle(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.sp,
+                color = Color(0xFF00E5FF).copy(alpha = sFade),
+              ),
+            )
+            drawText(
+              tag,
+              topLeft = Offset(
+                (dst.x - tag.size.width * 0.5f).coerceIn(4f, size.width - tag.size.width - 4f),
+                (dst.y - cellW * 0.55f - tag.size.height).coerceAtLeast(4f),
+              ),
+            )
+          }
+        }
+      }
+    }
+
+    // 5. Phase 2 Apotheosis: Effort live continuous Prismatic Crystal Rainbow Laser (4s, 0.5 dmg per 0.5s)
     val bossCell = JuggernautEngine.findBossCell(snapshot.board)
     val liveTip = activeEffortTipNorm
     val etp = effortTickProgress.value
@@ -924,7 +1072,7 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 6. Phase 2 "Apotheosis" title: purely middle horizontally with vertical displacement, fading softly
+    // 6. Phase 2 "Apotheosis" / Phase 3 "Imperfect Fallen" title: horizontally centered with gentle drift, fading softly
     val titleP = apotheosisTitleProgress.value
     if (isApotheosis && bossCell != null && titleP < 1f) {
       val rawAlpha =
@@ -942,19 +1090,32 @@ fun JuggernautVfxOverlay(
         }.coerceIn(0f, 1f)
 
       if (rawAlpha > 0.01f) {
-        val fontSp = (cellW / density * 0.34f).coerceIn(13f, 22f).sp
-        val rainbowTextBrush = Brush.horizontalGradient(
-          colors = listOf(
-            Color(0xFFFF1744),
-            Color(0xFFFF9100),
-            Color(0xFFFFEA00),
-            Color(0xFF00E676),
-            Color(0xFF00E5FF),
-            Color(0xFF7C4DFF),
-            Color(0xFFFF4081),
-          )
-        )
-        val labelStr = "Apotheosis"
+        val fontSp = (cellW / density * (if (isFallenPhase) 0.30f else 0.34f)).coerceIn(12f, 22f).sp
+        val titleBrush =
+          if (isFallenPhase) {
+            Brush.horizontalGradient(
+              colors = listOf(
+                Color(0xFF94A3B8),
+                Color(0xFFE2E8F0),
+                Color(0xFF64748B),
+                Color(0xFFCBD5E1),
+                Color(0xFF475569),
+              )
+            )
+          } else {
+            Brush.horizontalGradient(
+              colors = listOf(
+                Color(0xFFFF1744),
+                Color(0xFFFF9100),
+                Color(0xFFFFEA00),
+                Color(0xFF00E676),
+                Color(0xFF00E5FF),
+                Color(0xFF7C4DFF),
+                Color(0xFFFF4081),
+              )
+            )
+          }
+        val labelStr = if (isFallenPhase) "Imperfect Fallen" else "Apotheosis"
         val darkOutline = textMeasurer.measure(
           text = labelStr,
           style = TextStyle(
@@ -965,20 +1126,185 @@ fun JuggernautVfxOverlay(
             drawStyle = Stroke(width = 6.5f, join = StrokeJoin.Round),
           ),
         )
-        val rainbowFill = textMeasurer.measure(
+        val mainFill = textMeasurer.measure(
           text = labelStr,
           style = TextStyle(
             fontSize = fontSp,
             fontWeight = FontWeight.Black,
             letterSpacing = 1.2.sp,
-            brush = rainbowTextBrush,
+            brush = titleBrush,
           ),
         )
-        // Purely horizontally centered in the board with gentle vertical displacement above exact middle
-        val tx = size.width * 0.5f - rainbowFill.size.width * 0.5f
-        val ty = (size.height * 0.5f - cellH * 0.92f - cellH * 0.16f * titleP) - rainbowFill.size.height * 0.5f
+        val tx = size.width * 0.5f - mainFill.size.width * 0.5f
+        val ty = (size.height * 0.5f - cellH * 0.92f - cellH * 0.16f * titleP) - mainFill.size.height * 0.5f
         drawText(darkOutline, topLeft = Offset(tx, ty), alpha = rawAlpha)
-        drawText(rainbowFill, topLeft = Offset(tx, ty), alpha = rawAlpha)
+        drawText(mainFill, topLeft = Offset(tx, ty), alpha = rawAlpha)
+      }
+    }
+
+    // 6.5. Phase 3 Imperfect Fallen: Dodge Side-Step VFX (ash afterimage + supersonic streak + "DODGE")
+    val dgP = dodgeProgress.value
+    if (dodgeEvent != null && dgP < 1f) {
+      val oldPt = centerOf(dodgeEvent.fromBossCell)
+      val newPt = centerOf(dodgeEvent.sideStepToCell)
+      val fade = (1f - dgP).coerceIn(0f, 1f)
+
+      // Ash-gray afterimage at the cell now occupied by the attacker
+      drawCircle(
+        color = Color(0xFFCBD5E1).copy(alpha = fade * 0.65f),
+        radius = cellW * (0.36f - dgP * 0.12f),
+        center = oldPt,
+        style = Stroke(width = 3.2f),
+      )
+      drawLine(
+        brush = Brush.linearGradient(
+          listOf(Color(0xFF64748B).copy(alpha = fade * 0.85f), Color.White.copy(alpha = fade)),
+          start = oldPt,
+          end = newPt,
+        ),
+        start = oldPt,
+        end = newPt,
+        strokeWidth = cellW * 0.24f * fade + 2f,
+        cap = StrokeCap.Round,
+      )
+      for (i in -1..1) {
+        val offY = i * cellH * 0.16f
+        drawLine(
+          color = Color(0xFFE2E8F0).copy(alpha = fade * 0.72f),
+          start = Offset(oldPt.x, oldPt.y + offY),
+          end = Offset(newPt.x, newPt.y + offY),
+          strokeWidth = 2.0f,
+          cap = StrokeCap.Round,
+        )
+      }
+      drawCircle(
+        color = Color.White.copy(alpha = fade * 0.85f),
+        radius = cellW * (0.28f + dgP * 0.50f),
+        center = newPt,
+        style = Stroke(width = 3.2f * fade + 1f),
+      )
+      val dodgeTag = textMeasurer.measure(
+        text = "DODGE (${dodgeEvent.remainingDodges})",
+        style = TextStyle(
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Black,
+          letterSpacing = 0.8.sp,
+          color = Color(0xFFE2E8F0).copy(alpha = fade),
+        ),
+      )
+      drawText(
+        dodgeTag,
+        topLeft = Offset(
+          (newPt.x - dodgeTag.size.width * 0.5f).coerceIn(4f, size.width - dodgeTag.size.width - 4f),
+          (newPt.y - cellH * 0.62f - dgP * cellH * 0.22f).coerceAtLeast(4f),
+        ),
+      )
+    }
+
+    // 6.8. Phase 3 Imperfect Fallen Sole Ability: Pierce (Gray Diamond manifests & hurls at high speed into targetCell)
+    val prP = pierceProgress.value
+    if (pierceEvent != null && prP < 1f) {
+      val origin = centerOf(pierceEvent.fromCell)
+      val dst = centerOf(pierceEvent.targetCell)
+      val fade = if (prP > 0.74f) ((1f - prP) / 0.26f).coerceIn(0f, 1f) else 1f
+      val manifestEnd = 0.24f
+      val flightEnd = 0.56f
+
+      val curPos =
+        if (prP < manifestEnd) {
+          origin
+        } else {
+          val u = ((prP - manifestEnd) / (flightEnd - manifestEnd)).coerceIn(0f, 1f)
+          // Rapid high-speed acceleration curve
+          val fastU = 1f - (1f - u) * (1f - u) * (1f - u)
+          Offset(origin.x + (dst.x - origin.x) * fastU, origin.y + (dst.y - origin.y) * fastU)
+        }
+
+      // High-speed supersonic silver wake trail from origin to current diamond position
+      if (prP >= manifestEnd) {
+        drawLine(
+          color = Color(0xFF0F172A).copy(alpha = fade * 0.85f),
+          start = origin,
+          end = curPos,
+          strokeWidth = cellW * 0.26f * fade + 3f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          brush = Brush.linearGradient(
+            listOf(Color(0xFF475569).copy(alpha = fade), Color(0xFFE2E8F0).copy(alpha = fade)),
+            start = origin,
+            end = curPos,
+          ),
+          start = origin,
+          end = curPos,
+          strokeWidth = cellW * 0.14f * fade + 2f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          color = Color.White.copy(alpha = fade * 0.92f),
+          start = origin,
+          end = curPos,
+          strokeWidth = cellW * 0.045f * fade + 1f,
+          cap = StrokeCap.Round,
+        )
+      }
+
+      // Gray diamond projectile while manifesting & hurling
+      if (prP < flightEnd + 0.08f) {
+        val dScale = if (prP < manifestEnd) (prP / manifestEnd).coerceIn(0.2f, 1f) else 1f
+        val dR = cellW * 0.44f * dScale
+        val dx = dst.x - origin.x
+        val dy = dst.y - origin.y
+        val len = hypot(dx, dy).coerceAtLeast(1f)
+        val ux = dx / len
+        val uy = dy / len
+        val tipPt = Offset(curPos.x + ux * dR, curPos.y + uy * dR)
+        val tailPt = Offset(curPos.x - ux * dR * 0.85f, curPos.y - uy * dR * 0.85f)
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(Color(0xFFE2E8F0).copy(alpha = 0.72f * fade), Color(0xFF64748B).copy(alpha = 0.35f * fade), Color.Transparent),
+            center = curPos,
+            radius = dR * 1.4f,
+          ),
+          radius = dR * 1.4f,
+          center = curPos,
+        )
+        drawFacetedCrystalBlade(
+          root = tailPt,
+          tip = tipPt,
+          halfWidth = cellW * 0.24f * dScale,
+          lightColor = Color(0xFFF8FAFC).copy(alpha = fade),
+          midColor = Color(0xFF94A3B8).copy(alpha = fade),
+          deepColor = Color(0xFF1E293B).copy(alpha = fade),
+          isDoubleTip = true,
+        )
+      }
+
+      // Shatter bursts on target & all pierced White piece cells
+      if (prP >= flightEnd * 0.85f) {
+        val impactT = ((prP - flightEnd * 0.85f) / (1f - flightEnd * 0.85f)).coerceIn(0f, 1f)
+        val iFade = (1f - impactT).coerceIn(0f, 1f)
+        (pierceEvent.piercedCells + pierceEvent.targetCell).distinct().forEach { hc ->
+          val pt = centerOf(hc)
+          drawCircle(
+            color = Color(0xFFCBD5E1).copy(alpha = iFade * 0.88f),
+            radius = cellW * (0.24f + impactT * 0.62f),
+            center = pt,
+            style = Stroke(width = 3.8f * iFade + 1.2f),
+          )
+          for (s in 0 until 6) {
+            val ang = s * (PI / 3.0) + impactT * 1.1
+            val r0 = cellW * 0.16f
+            val r1 = cellW * (0.36f + impactT * 0.56f)
+            drawLine(
+              color = Color(0xFF94A3B8).copy(alpha = iFade),
+              start = Offset(pt.x + (cos(ang) * r0).toFloat(), pt.y + (sin(ang) * r0).toFloat()),
+              end = Offset(pt.x + (cos(ang) * r1).toFloat(), pt.y + (sin(ang) * r1).toFloat()),
+              strokeWidth = 3f * iFade + 1f,
+              cap = StrokeCap.Round,
+            )
+          }
+        }
       }
     }
 
@@ -1057,25 +1383,43 @@ fun ApotheosisWingsUnderlay(
     val wingScale = cellW * (1.28f + 0.045f * sin(breathPhase))
     val flapY = sin(breathPhase) * cellH * 0.06f
 
-    // Subtle soft prismatic aura behind Boss
+    val isFallen = snapshot.juggernautPhase >= 3
+
+    // Subtle soft aura behind Boss (prismatic in Phase 2, cold shattered ash-gray mist in Phase 3)
     drawCircle(
       brush = Brush.radialGradient(
-        colors = listOf(
-          Color(0x55FF1744),
-          Color(0x337C3AED),
-          Color(0x2200E5FF),
-          Color.Transparent,
-        ),
+        colors =
+          if (isFallen) {
+            listOf(
+              Color(0x5564748B),
+              Color(0x33334155),
+              Color(0x2294A3B8),
+              Color.Transparent,
+            )
+          } else {
+            listOf(
+              Color(0x55FF1744),
+              Color(0x337C3AED),
+              Color(0x2200E5FF),
+              Color.Transparent,
+            )
+          },
         center = bossPt,
-        radius = wingScale * 2.15f,
+        radius = wingScale * (if (isFallen) 1.75f else 2.15f),
       ),
-      radius = wingScale * 2.15f,
+      radius = wingScale * (if (isFallen) 1.75f else 2.15f),
       center = bossPt,
     )
 
-    // Draw mirrored Left & Right crystal wings
-    drawCrystalWingSide(bossPt, wingScale, flapY, side = -1f)
-    drawCrystalWingSide(bossPt, wingScale, flapY, side = 1f)
+    if (isFallen) {
+      // Phase 3 Imperfect Fallen: Left wing is GONE (broken ash shoulder stub); right wing is SHATTERED & GRAYED OUT!
+      drawBrokenMissingWingStub(bossPt, wingScale, flapY, side = -1f)
+      drawCrystalWingSide(bossPt, wingScale, flapY, side = 1f, shatteredGray = true)
+    } else {
+      // Phase 2 Apotheosis: Full twin Rainbow Crystal Wings
+      drawCrystalWingSide(bossPt, wingScale, flapY, side = -1f, shatteredGray = false)
+      drawCrystalWingSide(bossPt, wingScale, flapY, side = 1f, shatteredGray = false)
+    }
   }
 }
 
@@ -1089,11 +1433,41 @@ private data class WingFeatherSpec(
   val deepColor: Color,
 )
 
+private fun DrawScope.drawBrokenMissingWingStub(
+  bossCenter: Offset,
+  scale: Float,
+  flapY: Float,
+  side: Float,
+) {
+  val hub = Offset(
+    x = bossCenter.x + side * scale * 0.56f,
+    y = bossCenter.y - scale * 0.14f + flapY * 0.25f,
+  )
+  // Tiny cracked ash-gray shoulder splinter showing where the missing wing tore off
+  drawFacetedCrystalBlade(
+    root = Offset(hub.x, hub.y - scale * 0.04f),
+    tip = Offset(hub.x + side * scale * 0.34f, hub.y - scale * 0.20f),
+    halfWidth = scale * 0.075f,
+    lightColor = Color(0xFF94A3B8),
+    midColor = Color(0xFF475569),
+    deepColor = Color(0xFF1E293B),
+  )
+  drawFacetedCrystalBlade(
+    root = Offset(hub.x, hub.y + scale * 0.05f),
+    tip = Offset(hub.x + side * scale * 0.26f, hub.y + scale * 0.18f),
+    halfWidth = scale * 0.06f,
+    lightColor = Color(0xFFCBD5E1),
+    midColor = Color(0xFF475569),
+    deepColor = Color(0xFF0F172A),
+  )
+}
+
 private fun DrawScope.drawCrystalWingSide(
   bossCenter: Offset,
   scale: Float,
   flapY: Float,
   side: Float, // -1f = left wing, +1f = right wing
+  shatteredGray: Boolean = false,
 ) {
   // Shoulder Halo Ring center flanking Boss
   val hub = Offset(
@@ -1105,7 +1479,7 @@ private fun DrawScope.drawCrystalWingSide(
   // Helper to convert (localForwardX, localDownY) mirrored by side
   fun pt(dx: Float, dy: Float): Offset = Offset(hub.x + side * dx * scale, hub.y + dy * scale)
 
-  // 1. Primary 7 Rainbow Faceted Crystal Feathers fanning from outer-top (Red) down to lower-inner (Magenta/Violet)
+  // 1. Primary 7 Faceted Crystal Feathers (missing parts when shatteredGray == true)
   val primaryFeathers = listOf(
     WingFeatherSpec(-132f, -142f, 2.02f, 0.21f, Color(0xFFFF6B81), Color(0xFFEF4444), Color(0xFF991B1B)), // Red
     WingFeatherSpec(-148f, -152f, 1.72f, 0.19f, Color(0xFFFFB74D), Color(0xFFF97316), Color(0xFFC2410C)), // Orange
@@ -1115,32 +1489,45 @@ private fun DrawScope.drawCrystalWingSide(
     WingFeatherSpec(149f, 146f, 1.76f, 0.20f, Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E3A8A)),   // Cobalt
     WingFeatherSpec(132f, 130f, 1.62f, 0.18f, Color(0xFFE879F9), Color(0xFF9333EA), Color(0xFF581C87)),   // Magenta-Violet
   )
+  val omittedPrimary = setOf(1, 3, 5) // Missing feathers in shattered Phase 3
 
   for ((idx, f) in primaryFeathers.withIndex()) {
-    // Convert angle in mirrored space: 0 deg points outward from Boss along +X*side, -90 deg points UP
-    // Map normalized wing fan angles so index 0 shoots UP-OUTWARD (-42 deg from horizontal!) down to index 6 (+46 deg)
+    if (shatteredGray && idx in omittedPrimary) continue
     val fanAngles = floatArrayOf(-44f, -31f, -18f, -4f, 11f, 27f, 43f)
     val deg = fanAngles[idx]
     val rad = (deg * PI / 180.0).toFloat()
     val dirX = cos(rad)
     val dirY = sin(rad)
     val rootOffset = scale * 0.23f
+    val lenFactor = if (shatteredGray) (0.76f - (idx % 2) * 0.10f) else 1f
     val root = Offset(hub.x + side * dirX * rootOffset, hub.y + dirY * rootOffset)
     val tip = Offset(
-      hub.x + side * dirX * scale * f.lengthScale,
-      hub.y + dirY * scale * f.lengthScale + flapY * (0.4f + (6 - idx) * 0.12f),
+      hub.x + side * dirX * scale * f.lengthScale * lenFactor,
+      hub.y + dirY * scale * f.lengthScale * lenFactor + flapY * (0.4f + (6 - idx) * 0.12f),
     )
     drawFacetedCrystalBlade(
       root = root,
       tip = tip,
-      halfWidth = scale * f.widthScale,
-      lightColor = f.lightColor,
-      midColor = f.midColor,
-      deepColor = f.deepColor,
+      halfWidth = scale * f.widthScale * (if (shatteredGray) 0.90f else 1f),
+      lightColor = if (shatteredGray) Color(0xFFCBD5E1) else f.lightColor,
+      midColor = if (shatteredGray) Color(0xFF64748B) else f.midColor,
+      deepColor = if (shatteredGray) Color(0xFF1E293B) else f.deepColor,
     )
+    if (shatteredGray) {
+      // Dark fracture notch across surviving gray wing feathers
+      val midX = root.x + (tip.x - root.x) * 0.52f
+      val midY = root.y + (tip.y - root.y) * 0.52f
+      drawLine(
+        color = Color(0xFF090D16),
+        start = Offset(midX - scale * 0.08f, midY - scale * 0.07f),
+        end = Offset(midX + scale * 0.09f, midY + scale * 0.08f),
+        strokeWidth = 2.4f,
+        cap = StrokeCap.Round,
+      )
+    }
   }
 
-  // 2. Lower Secondary Layered Crystal Feathers pointing down-outward (Orange -> Green -> Cyan -> Blue -> Deep Violet spikes)
+  // 2. Lower Secondary Layered Crystal Feathers (missing parts when shatteredGray == true)
   val lowerFeathers = listOf(
     Triple(pt(-0.08f, 0.22f), pt(0.28f, 0.96f), Triple(Color(0xFFFB923C), Color(0xFFEA580C), Color(0xFF9A3412))),
     Triple(pt(-0.02f, 0.26f), pt(-0.18f, 1.24f), Triple(Color(0xFF86EFAC), Color(0xFF16A34A), Color(0xFF14532D))),
@@ -1149,78 +1536,122 @@ private fun DrawScope.drawCrystalWingSide(
     Triple(pt(0.10f, 0.36f), pt(0.76f, 1.72f), Triple(Color(0xFFF0ABFC), Color(0xFFA855F7), Color(0xFF4C1D95))),
     Triple(pt(-0.04f, 0.32f), pt(-0.02f, 1.62f), Triple(Color(0xFF818CF8), Color(0xFF4F46E5), Color(0xFF312E81))),
   )
+  val omittedLower = setOf(1, 3, 4)
   lowerFeathers.forEachIndexed { idx, (rPt, tPt, cols) ->
+    if (shatteredGray && idx in omittedLower) return@forEachIndexed
+    val adjTip =
+      if (shatteredGray) {
+        Offset(rPt.x + (tPt.x - rPt.x) * 0.72f, rPt.y + (tPt.y - rPt.y) * 0.72f + flapY * 0.35f)
+      } else {
+        Offset(tPt.x, tPt.y + flapY * 0.45f)
+      }
     drawFacetedCrystalBlade(
       root = rPt,
-      tip = Offset(tPt.x, tPt.y + flapY * 0.45f),
+      tip = adjTip,
       halfWidth = scale * (0.145f - idx * 0.008f),
-      lightColor = cols.first,
-      midColor = cols.second,
-      deepColor = cols.third,
+      lightColor = if (shatteredGray) Color(0xFF94A3B8) else cols.first,
+      midColor = if (shatteredGray) Color(0xFF475569) else cols.second,
+      deepColor = if (shatteredGray) Color(0xFF0F172A) else cols.third,
     )
   }
 
-  // 3. Detached Crimson-Gold Crystal Diamond Shard floating at outer lower flank (Signature detail from art)
-  val shardCenter = Offset(hub.x + side * scale * 1.12f, hub.y + scale * 1.04f + flapY * 0.5f)
-  val shardTop = Offset(shardCenter.x - side * scale * 0.14f, shardCenter.y - scale * 0.25f)
-  val shardBot = Offset(shardCenter.x + side * scale * 0.16f, shardCenter.y + scale * 0.30f)
-  drawFacetedCrystalBlade(
-    root = shardTop,
-    tip = shardBot,
-    halfWidth = scale * 0.11f,
-    lightColor = Color(0xFFFCA5A5),
-    midColor = Color(0xFFEF4444),
-    deepColor = Color(0xFFF59E0B),
-    isDoubleTip = true,
-  )
-
-  // 4. Twin Circular Crimson-Violet Halo Shoulder Ring + 4 Cardinal Crystal Spikes
-  drawCircle(
-    color = Color(0x66FF1744),
-    radius = hubR * 1.32f,
-    center = hub,
-    style = Stroke(width = scale * 0.07f),
-  )
-  drawCircle(
-    brush = Brush.sweepGradient(
-      colors = listOf(
-        Color(0xFFFF1744),
-        Color(0xFFFFEA00),
-        Color(0xFFE040FB),
-        Color(0xFF7C4DFF),
-        Color(0xFFFF1744),
-      ),
-      center = hub,
-    ),
-    radius = hubR,
-    center = hub,
-    style = Stroke(width = scale * 0.088f),
-  )
-  drawCircle(
-    color = Color(0xFFFFF8E1),
-    radius = hubR,
-    center = hub,
-    style = Stroke(width = scale * 0.024f),
-  )
-
-  // 4 cardinal diamond crystal spikes on halo ring
-  val spikeDirs = listOf(
-    Offset(0f, -1f) to 0.34f,
-    Offset(0f, 1f) to 0.24f,
-    Offset(side, 0f) to 0.34f,
-    Offset(-side, 0f) to 0.22f,
-  )
-  for ((dir, lenRatio) in spikeDirs) {
-    val sRoot = Offset(hub.x + dir.x * hubR * 0.72f, hub.y + dir.y * hubR * 0.72f)
-    val sTip = Offset(hub.x + dir.x * (hubR + scale * lenRatio), hub.y + dir.y * (hubR + scale * lenRatio))
+  // 3. Detached Crystal Diamond Shard (present in Apotheosis, missing/shattered away in Imperfect Fallen)
+  if (!shatteredGray) {
+    val shardCenter = Offset(hub.x + side * scale * 1.12f, hub.y + scale * 1.04f + flapY * 0.5f)
+    val shardTop = Offset(shardCenter.x - side * scale * 0.14f, shardCenter.y - scale * 0.25f)
+    val shardBot = Offset(shardCenter.x + side * scale * 0.16f, shardCenter.y + scale * 0.30f)
     drawFacetedCrystalBlade(
-      root = sRoot,
-      tip = sTip,
-      halfWidth = scale * 0.055f,
-      lightColor = Color.White,
-      midColor = Color(0xFFFF4081),
-      deepColor = Color(0xFF9333EA),
+      root = shardTop,
+      tip = shardBot,
+      halfWidth = scale * 0.11f,
+      lightColor = Color(0xFFFCA5A5),
+      midColor = Color(0xFFEF4444),
+      deepColor = Color(0xFFF59E0B),
+      isDoubleTip = true,
     )
+  }
+
+  // 4. Twin Circular Halo Shoulder Ring + Spikes (broken/cracked grayed out arc in Phase 3)
+  if (shatteredGray) {
+    drawArc(
+      color = Color(0xFF64748B).copy(alpha = 0.78f),
+      startAngle = -70f,
+      sweepAngle = 215f,
+      useCenter = false,
+      topLeft = Offset(hub.x - hubR, hub.y - hubR),
+      size = Size(hubR * 2f, hubR * 2f),
+      style = Stroke(width = scale * 0.082f, cap = StrokeCap.Round),
+    )
+    drawArc(
+      color = Color(0xFFCBD5E1).copy(alpha = 0.85f),
+      startAngle = -65f,
+      sweepAngle = 195f,
+      useCenter = false,
+      topLeft = Offset(hub.x - hubR, hub.y - hubR),
+      size = Size(hubR * 2f, hubR * 2f),
+      style = Stroke(width = scale * 0.022f, cap = StrokeCap.Round),
+    )
+    // Only 2 surviving broken gray cardinal spikes
+    val brokenSpikes = listOf(Offset(0f, -1f) to 0.22f, Offset(side, 0f) to 0.24f)
+    for ((dir, lenRatio) in brokenSpikes) {
+      val sRoot = Offset(hub.x + dir.x * hubR * 0.72f, hub.y + dir.y * hubR * 0.72f)
+      val sTip = Offset(hub.x + dir.x * (hubR + scale * lenRatio), hub.y + dir.y * (hubR + scale * lenRatio))
+      drawFacetedCrystalBlade(
+        root = sRoot,
+        tip = sTip,
+        halfWidth = scale * 0.05f,
+        lightColor = Color(0xFFE2E8F0),
+        midColor = Color(0xFF64748B),
+        deepColor = Color(0xFF1E293B),
+      )
+    }
+  } else {
+    drawCircle(
+      color = Color(0x66FF1744),
+      radius = hubR * 1.32f,
+      center = hub,
+      style = Stroke(width = scale * 0.07f),
+    )
+    drawCircle(
+      brush = Brush.sweepGradient(
+        colors = listOf(
+          Color(0xFFFF1744),
+          Color(0xFFFFEA00),
+          Color(0xFFE040FB),
+          Color(0xFF7C4DFF),
+          Color(0xFFFF1744),
+        ),
+        center = hub,
+      ),
+      radius = hubR,
+      center = hub,
+      style = Stroke(width = scale * 0.088f),
+    )
+    drawCircle(
+      color = Color(0xFFFFF8E1),
+      radius = hubR,
+      center = hub,
+      style = Stroke(width = scale * 0.024f),
+    )
+
+    val spikeDirs = listOf(
+      Offset(0f, -1f) to 0.34f,
+      Offset(0f, 1f) to 0.24f,
+      Offset(side, 0f) to 0.34f,
+      Offset(-side, 0f) to 0.22f,
+    )
+    for ((dir, lenRatio) in spikeDirs) {
+      val sRoot = Offset(hub.x + dir.x * hubR * 0.72f, hub.y + dir.y * hubR * 0.72f)
+      val sTip = Offset(hub.x + dir.x * (hubR + scale * lenRatio), hub.y + dir.y * (hubR + scale * lenRatio))
+      drawFacetedCrystalBlade(
+        root = sRoot,
+        tip = sTip,
+        halfWidth = scale * 0.055f,
+        lightColor = Color.White,
+        midColor = Color(0xFFFF4081),
+        deepColor = Color(0xFF9333EA),
+      )
+    }
   }
 }
 
