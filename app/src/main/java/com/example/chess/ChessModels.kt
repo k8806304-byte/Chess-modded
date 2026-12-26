@@ -73,6 +73,7 @@ data class PieceMeta(
   val secondLife: Boolean = false,
   val isRewritten: Boolean = false,
   val prevSpot: BoardCell? = null,
+  val homeCell: BoardCell? = null,
   val carriagePassengers: Int = 0,
   val carriageCargo: List<PieceType> = emptyList(),
   val carriedBoxes: Int = 0,

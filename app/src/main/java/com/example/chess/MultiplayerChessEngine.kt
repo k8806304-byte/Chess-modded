@@ -38,6 +38,7 @@ data class DeadPawnRecord(
 data class DeadPieceRecord(
   val cell: BoardCell,
   val piece: Piece,
+  val homeCell: BoardCell? = null,
 )
 
 data class RookReviveVfxEvent(
@@ -2018,7 +2019,7 @@ object MultiplayerChessEngine {
     for (cell in distinct) {
       val rec = candidatesByCell[cell] ?: continue
       grid[cell.row][cell.col] = rec.piece
-      meta[cell] = PieceMeta()
+      meta[cell] = PieceMeta(homeCell = rec.homeCell ?: cell)
       val idx = colorDeadList.indexOfLast { it.cell == cell && it.piece.type == rec.piece.type }
       if (idx >= 0) colorDeadList.removeAt(idx)
     }

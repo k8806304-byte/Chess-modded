@@ -392,6 +392,8 @@ class ChessViewModel : ViewModel() {
   private var kingTapStreakCell: BoardCell? = null
   private var kingTapStreakCount: Int = 0
   private var brilliantEventSeq: Long = 0L
+  private var effortStartMs: Long = 0L
+  private var effortTicksApplied: Int = 0
 
   fun onPieceLongHold(cell: BoardCell) {
     val state = _uiState.value
@@ -902,6 +904,8 @@ class ChessViewModel : ViewModel() {
   }
 
   fun cancelTargeting() {
+    effortStartMs = 0L
+    effortTicksApplied = 0
     _uiState.update {
       it.copy(
         pendingTargeting = null,
@@ -1559,6 +1563,8 @@ class ChessViewModel : ViewModel() {
         commitAbilitySnapshot(state, updated)
       }
       ApotheosisSkill.EFFORT -> {
+        effortStartMs = 0L
+        effortTicksApplied = 0
         _uiState.update {
           it.copy(
             selectedCell = null,
@@ -1578,6 +1584,14 @@ class ChessViewModel : ViewModel() {
     val state = _uiState.value
     val snap = state.multiSnapshot
     if (state.isPaused || snap.isTerminal) return
+    if (state.pendingTargeting !is PendingTargeting.ApotheosisEffortBeam) return
+    val now = System.currentTimeMillis()
+    if (effortStartMs == 0L) effortStartMs = now
+    if (effortTicksApplied >= 4 || (now - effortStartMs) > JuggernautEngine.EFFORT_DURATION_MS) {
+      onEffortBeamFinish()
+      return
+    }
+    effortTicksApplied += 1
     val updated = JuggernautEngine.applyEffortBeamTick(snap, hitCells, beamEndXNorm, beamEndYNorm)
     val nextMaterial = ChessEngine.materialSummary(updated.board)
     _uiState.update {
@@ -1588,12 +1602,18 @@ class ChessViewModel : ViewModel() {
         showMatchOverview = if (updated.isTerminal) true else it.showMatchOverview,
       )
     }
+    if (effortTicksApplied >= 4 || updated.isTerminal) {
+      onEffortBeamFinish()
+    }
   }
 
   fun onEffortBeamFinish() {
     val state = _uiState.value
     val snap = state.multiSnapshot
     if (snap.gameMode != GameMode.JUGGERNAUT) return
+    if (state.pendingTargeting !is PendingTargeting.ApotheosisEffortBeam) return
+    effortStartMs = 0L
+    effortTicksApplied = 0
     val finished = JuggernautEngine.finishEffortBeam(snap)
     commitAbilitySnapshot(state, finished)
   }

@@ -41,13 +41,13 @@ enum class ApotheosisSkill(
   DAMNED(
     label = "Damned",
     shortLabel = "Damned",
-    cooldown = 2,
-    desc = "Halves the board & fires 2–5 crimson snipes (except Q/K/R)",
+    cooldown = 1,
+    desc = "Halves half the chessboard & fires 3–6 Demon Snipes (except Q/K/R)",
   ),
   EFFORT(
     label = "Effort",
     shortLabel = "Effort",
-    cooldown = 2,
+    cooldown = 1,
     desc = "Hold & drag a 2s beam across the board (0.25 dmg per 0.5s)",
   ),
   LOCKED(
@@ -116,7 +116,8 @@ data class DamnedSnipeStrike(
 data class DamnedVfxEvent(
   val id: Long,
   val bossCell: BoardCell,
-  val splitRows: Set<Int>,
+  val splitRows: Set<Int> = emptySet(),
+  val halvedCols: Set<Int> = emptySet(),
   val strikes: List<DamnedSnipeStrike>,
 )
 
@@ -132,6 +133,7 @@ object JuggernautEngine {
   const val BOARD_SIZE = 8
   const val BOSS_MAX_HP = 5
   const val APOTHEOSIS_MAX_HP = 3
+  val APOTHEOSIS_HOME_CELL = BoardCell(0, 4)
   const val ORB_ZAP_RANGE = 2
   const val ORB_STUN_MIN_TURNS = 2
   const val ORB_STUN_MAX_TURNS = 6
@@ -157,17 +159,20 @@ object JuggernautEngine {
         PieceType.KNIGHT,
         PieceType.ROOK,
       )
+    val meta = mutableMapOf<BoardCell, PieceMeta>()
     backRank.forEachIndexed { col, type ->
       grid[7][col] = Piece(PieceColor.WHITE, type)
       grid[6][col] = Piece(PieceColor.WHITE, PieceType.PAWN)
+      meta[BoardCell(7, col)] = PieceMeta(homeCell = BoardCell(7, col))
+      meta[BoardCell(6, col)] = PieceMeta(homeCell = BoardCell(6, col))
     }
 
     // Black Juggernaut Boss (Black King visual, Rook movement, 5 HP, cannot attack)
-    val bossStart = BoardCell(0, 4)
+    val bossStart = APOTHEOSIS_HOME_CELL
     grid[bossStart.row][bossStart.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    meta[bossStart] = PieceMeta(hp = BOSS_MAX_HP)
 
     val board = grid.map { it.toList() }
-    val meta = mapOf(bossStart to PieceMeta(hp = BOSS_MAX_HP))
 
     return MultiSnapshot(
       gameMode = GameMode.JUGGERNAUT,
@@ -253,8 +258,9 @@ object JuggernautEngine {
 
     val moves = mutableListOf<MultiMove>()
 
-    // Juggernaut Boss: Rook template ONLY, CANNOT attack, cannot step onto Withered cells
+    // Juggernaut Boss: Rook template ONLY in Phase 1, STATIONARY at middle top in Phase 2, CANNOT attack
     if (piece.type == PieceType.JUGGERNAUT) {
+      if (state.juggernautPhase >= 2) return emptyList()
       val dirs = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
       for ((dr, dc) in dirs) {
         var prev = cell
@@ -349,9 +355,9 @@ object JuggernautEngine {
           if (inBounds(oneR, nc)) {
             val capCell = BoardCell(oneR, nc)
             val occ = state.board[oneR][nc]
+            val canTakeOrb = capCell == state.activeOrbCell && (occ == null || occ.color != piece.color)
             if (
-              occ != null &&
-                occ.color != piece.color &&
+              ((occ != null && occ.color != piece.color) || canTakeOrb) &&
                 !isWithered(state, capCell, nowMs) &&
                 !MultiplayerChessEngine.crossesHalfSeam(GameMode.JUGGERNAUT, cell, capCell, state.halfBarrierCols)
             ) {
@@ -403,8 +409,109 @@ object JuggernautEngine {
   }
 
   /**
-   * Handles Boss defeat or Phase 1 -> Phase 2 (Apotheosis, 3 HP) transition whenever Boss HP changes
-   * (either via direct combat or White Arcane abilities).
+   * Resolves a White piece's return home cell when repelled after hitting Phase 2 Apotheosis:
+   * prefers its stored `homeCell` (or matching initialBoard home rank slot), then nearest open row 7..6 cell.
+   */
+  private fun resolveReturnHomeCell(
+    state: MultiSnapshot,
+    grid: List<List<Piece?>>,
+    meta: Map<BoardCell, PieceMeta>,
+    piece: Piece,
+    fromCell: BoardCell,
+    nowMs: Long,
+  ): BoardCell {
+    fun isAvailable(c: BoardCell): Boolean {
+      if (!inBounds(c.row, c.col)) return false
+      if (isWithered(state, c, nowMs)) return false
+      return c == fromCell || grid[c.row][c.col] == null
+    }
+
+    val storedHome = meta[fromCell]?.homeCell
+    if (storedHome != null && isAvailable(storedHome)) return storedHome
+
+    // Check matching starting positions from initialBoard
+    val preferredCols = mutableListOf<BoardCell>()
+    for (r in 7 downTo 6) {
+      for (c in 0 until BOARD_SIZE) {
+        val initP = state.initialBoard.getOrNull(r)?.getOrNull(c)
+        if (initP != null && initP.color == piece.color && initP.type == piece.type) {
+          preferredCols.add(BoardCell(r, c))
+        }
+      }
+    }
+    preferredCols
+      .filter { isAvailable(it) }
+      .minByOrNull { abs(it.col - fromCell.col) + abs(it.row - fromCell.row) }
+      ?.let { return it }
+
+    // Same column in Pawn/Back rank
+    val sameColCandidates = listOf(BoardCell(7, fromCell.col), BoardCell(6, fromCell.col))
+    sameColCandidates.firstOrNull { isAvailable(it) }?.let { return it }
+
+    // Any open back-rank / pawn-rank cell closest to stored home or fromCell
+    val anchorCol = storedHome?.col ?: fromCell.col
+    val homeRankCandidates = mutableListOf<BoardCell>()
+    for (r in 7 downTo 6) {
+      for (c in 0 until BOARD_SIZE) {
+        val cand = BoardCell(r, c)
+        if (isAvailable(cand)) homeRankCandidates.add(cand)
+      }
+    }
+    homeRankCandidates
+      .minByOrNull { (7 - it.row) * 2 + abs(it.col - anchorCol) }
+      ?.let { return it }
+
+    return fromCell
+  }
+
+  /** Relocates boss cleanly to APOTHEOSIS_HOME_CELL (0,4) upon awakening Phase 2, keeping any occupant White piece safe. */
+  private fun placeApotheosisAtMiddleTop(
+    state: MultiSnapshot,
+    grid: MutableList<MutableList<Piece?>>,
+    meta: MutableMap<BoardCell, PieceMeta>,
+    bossCell: BoardCell,
+    bossMeta: PieceMeta,
+    nowMs: Long,
+  ) {
+    val target = APOTHEOSIS_HOME_CELL
+    if (bossCell != target) {
+      val existingAtTarget = grid[target.row][target.col]
+      if (existingAtTarget != null && existingAtTarget.color == PieceColor.WHITE) {
+        val safeCell = resolveReturnHomeCell(state, grid, meta, existingAtTarget, target, nowMs)
+        val existingMeta = meta.remove(target) ?: PieceMeta()
+        if (safeCell != target) {
+          grid[safeCell.row][safeCell.col] = existingAtTarget
+          meta[safeCell] = existingMeta
+        }
+      }
+      grid[bossCell.row][bossCell.col] = null
+      meta.remove(bossCell)
+      grid[target.row][target.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
+    }
+    meta[target] = bossMeta.copy(hp = APOTHEOSIS_MAX_HP)
+  }
+
+  /** Clears the active Unstable Orb and releases ALL stun on White pieces across the board. */
+  private fun clearOrbAndReleaseAllStun(
+    activeOrb: BoardCell,
+    takenByCell: BoardCell,
+    nextTethers: MutableSet<BoardCell>,
+    meta: MutableMap<BoardCell, PieceMeta>,
+    nextVfxSeq: Long,
+  ): Pair<Long, OrbDisconnectVfxEvent> {
+    nextTethers.clear()
+    val keys = meta.keys.toList()
+    for (k in keys) {
+      val m = meta[k] ?: continue
+      if (m.stunTurns > 0) meta[k] = m.copy(stunTurns = 0)
+    }
+    val seq = nextVfxSeq + 1L
+    return seq to OrbDisconnectVfxEvent(seq, activeOrb, activeOrb, takenByCell)
+  }
+
+  /**
+   * Handles Boss defeat or Phase 1 -> Phase 2 (Apotheosis, stationary at middle top (0,4) with 3 HP)
+   * transition whenever Boss HP changes (either via direct combat or White Arcane abilities).
    */
   fun checkBossDefeatOrPhaseTransition(state: MultiSnapshot): MultiSnapshot {
     if (state.gameMode != GameMode.JUGGERNAUT || state.isTerminal) return state
@@ -414,9 +521,11 @@ object JuggernautEngine {
 
     val nextSeq = state.vfxSeq + 1L
     return if (state.juggernautPhase < 2) {
+      val grid = state.board.map { it.toMutableList() }.toMutableList()
       val nextMeta = state.cellMeta.toMutableMap()
-      nextMeta[bossCell] = bossMeta.copy(hp = APOTHEOSIS_MAX_HP)
+      placeApotheosisAtMiddleTop(state, grid, nextMeta, bossCell, bossMeta, System.currentTimeMillis())
       state.copy(
+        board = grid.map { it.toList() },
         cellMeta = nextMeta.toMap(),
         juggernautPhase = 2,
         turn = PieceColor.BLACK,
@@ -429,7 +538,7 @@ object JuggernautEngine {
         apotheosisSkillCooldowns = emptyMap(),
         activeOrbCell = null,
         orbTetheredCells = emptySet(),
-        lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, bossCell, APOTHEOSIS_MAX_HP),
+        lastJuggernautHitVfx = JuggernautHitVfxEvent(nextSeq, APOTHEOSIS_HOME_CELL, APOTHEOSIS_MAX_HP),
         vfxSeq = nextSeq,
       )
     } else {
@@ -458,7 +567,7 @@ object JuggernautEngine {
     if (piece.type == PieceType.PAWN) {
       deadPawns.getOrPut(piece.color) { mutableListOf() }.add(DeadPawnRecord(cell, meta?.prevSpot))
     }
-    deadPieces.getOrPut(piece.color) { mutableListOf() }.add(DeadPieceRecord(cell, piece))
+    deadPieces.getOrPut(piece.color) { mutableListOf() }.add(DeadPieceRecord(cell, piece, meta?.homeCell))
   }
 
   fun applyMove(
@@ -475,7 +584,7 @@ object JuggernautEngine {
     var lastHit = state.lastJuggernautHitVfx
     var lastIllusionTrigger = state.lastIllusionTriggeredVfx
     var lastOrbDisconnect = state.lastOrbDisconnectVfx
-    val activeOrb = state.activeOrbCell
+    var activeOrb = state.activeOrbCell
     val nextTethers = state.orbTetheredCells.toMutableSet()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
     val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
@@ -492,6 +601,7 @@ object JuggernautEngine {
       lastIllusionTrigger = IllusionTriggeredVfxEvent(nextVfxSeq, move.from)
       return finishTurn(
         state = state.copy(
+          activeOrbCell = activeOrb,
           orbTetheredCells = nextTethers,
           lastOrbDisconnectVfx = lastOrbDisconnect,
         ),
@@ -507,6 +617,15 @@ object JuggernautEngine {
       )
     }
 
+    // Enemy (White) piece taking the active Unstable Orb releases ALL stun immediately!
+    if (mover.color == PieceColor.WHITE && activeOrb != null && move.to == activeOrb) {
+      val (seqAfterOrb, disconnectEv) =
+        clearOrbAndReleaseAllStun(activeOrb, move.to, nextTethers, meta, nextVfxSeq)
+      nextVfxSeq = seqAfterOrb
+      lastOrbDisconnect = disconnectEv
+      activeOrb = null
+    }
+
     val targetPiece = grid[move.to.row][move.to.col]
 
     // 2. White attacking the Juggernaut deals 1 HP damage
@@ -517,9 +636,9 @@ object JuggernautEngine {
       nextVfxSeq += 1L
 
       if (nextHp <= 0 && state.juggernautPhase < 2) {
-        // Phase 1 defeated -> Boss evolves into Phase 2 (Apotheosis, 3 HP) in place!
-        lastHit = JuggernautHitVfxEvent(nextVfxSeq, move.to, APOTHEOSIS_MAX_HP)
-        meta[move.to] = bossMeta.copy(hp = APOTHEOSIS_MAX_HP)
+        // Phase 1 defeated -> Boss evolves into Phase 2 (Apotheosis, stationary at middle top (0,4), 3 HP)!
+        placeApotheosisAtMiddleTop(state, grid, meta, move.to, bossMeta, nowMs)
+        lastHit = JuggernautHitVfxEvent(nextVfxSeq, APOTHEOSIS_HOME_CELL, APOTHEOSIS_MAX_HP)
         val awakenedState =
           state.copy(
             juggernautPhase = 2,
@@ -562,6 +681,7 @@ object JuggernautEngine {
         }
         return finishTurn(
           state = state.copy(
+            activeOrbCell = activeOrb,
             orbTetheredCells = nextTethers,
             lastOrbDisconnectVfx = lastOrbDisconnect,
           ),
@@ -578,15 +698,44 @@ object JuggernautEngine {
       } else {
         lastHit = JuggernautHitVfxEvent(nextVfxSeq, move.to, nextHp)
         meta[move.to] = bossMeta.copy(hp = nextHp)
+
+        // In Phase 2, pieces that hit the stationary Apotheosis get returned back to their home cell ("no repeatance")
+        var bounceTo = move.from
+        if (state.juggernautPhase >= 2) {
+          bounceTo = resolveReturnHomeCell(state, grid, meta, mover, move.from, nowMs)
+          if (bounceTo != move.from) {
+            grid[move.from.row][move.from.col] = null
+            meta.remove(move.from)
+            grid[bounceTo.row][bounceTo.col] = mover
+            meta[bounceTo] = fromMeta.copy(prevSpot = move.from)
+          }
+        }
+        if (activeOrb != null && move.from in nextTethers) {
+          nextTethers.remove(move.from)
+          val dist = maxOf(abs(bounceTo.row - activeOrb.row), abs(bounceTo.col - activeOrb.col))
+          if (dist > ORB_ZAP_RANGE) {
+            nextVfxSeq += 1L
+            lastOrbDisconnect = OrbDisconnectVfxEvent(nextVfxSeq, activeOrb, move.from, bounceTo)
+          } else {
+            nextTethers.add(bounceTo)
+          }
+        }
+        val postHitBoard = grid.map { it.toList() }
+        val cooledMeta = MultiplayerChessEngine.tickCooldownsForMover(
+          MultiplayerChessEngine.tickHorseRegenForMover(meta, postHitBoard, mover.color),
+          postHitBoard,
+          mover.color,
+        )
         return finishTurn(
           state = state.copy(
+            activeOrbCell = activeOrb,
             orbTetheredCells = nextTethers,
             lastOrbDisconnectVfx = lastOrbDisconnect,
           ),
-          board = grid.map { it.toList() },
-          meta = meta,
+          board = postHitBoard,
+          meta = cooledMeta.toMutableMap(),
           lastFrom = move.from,
-          lastTo = move.to,
+          lastTo = bounceTo,
           vfxSeq = nextVfxSeq,
           lastHit = lastHit,
           lastIllusionTrigger = lastIllusionTrigger,
@@ -652,6 +801,7 @@ object JuggernautEngine {
       state.copy(
         board = postMoveBoard,
         cellMeta = cooledMeta,
+        activeOrbCell = activeOrb,
         orbTetheredCells = nextTethers,
         lastOrbDisconnectVfx = lastOrbDisconnect,
         lastScourgeRecoilVfx = lastScourgeRecoil,
@@ -990,8 +1140,8 @@ object JuggernautEngine {
 
   /**
    * Apotheosis (Phase 2) Skill 1: Damned
-   * - Halves the chessboard across rows 3..4, eliminating White pieces inside except Queen or King.
-   * - Fires 2–5 randomized crimson Snipes at randomized intervals (black & red impact frame),
+   * - Cleaves half the chessboard in two (4×8 Left cols 0..3 or Right cols 4..7), eliminating White pieces inside except Queen or King.
+   * - Fires 3–6 randomized Demon Snipes at randomized intervals (black & red impact frame),
    *   excluding Queen, King, and Rook (and Enhanced Rook).
    */
   fun executeDamned(
@@ -1005,11 +1155,13 @@ object JuggernautEngine {
     val meta = state.cellMeta.toMutableMap()
     val deadPawns = state.deadPawnRecords.mapValues { it.value.toMutableList() }.toMutableMap()
     val deadPieces = state.deadPieceRecords.mapValues { it.value.toMutableList() }.toMutableMap()
-    val splitRows = setOf(3, 4)
 
-    // 1. Halve the board across center rows 3..4 (except Queen or King or Juggernaut)
-    for (r in splitRows) {
-      for (c in 0 until BOARD_SIZE) {
+    // Divide the chessboard into two 4x8 halves along center seam (Left 0..3 or Right 4..7)
+    val halvedCols = if (rng.nextBoolean()) setOf(0, 1, 2, 3) else setOf(4, 5, 6, 7)
+
+    // 1. Halve the chosen half of the chessboard (except Queen or King)
+    for (r in 0 until BOARD_SIZE) {
+      for (c in halvedCols) {
         val cell = BoardCell(r, c)
         val occ = grid[r][c] ?: continue
         if (occ.color != PieceColor.WHITE) continue
@@ -1025,7 +1177,7 @@ object JuggernautEngine {
       }
     }
 
-    // 2. Crimson Snipes (randomized 2..5 at randomized intervals), excluding Queen, King, and Rook!
+    // 2. Demon Snipes (randomized 3..6 at randomized intervals), excluding Queen, King, and Rook!
     val snipePool = mutableListOf<BoardCell>()
     for (r in 0 until BOARD_SIZE) {
       for (c in 0 until BOARD_SIZE) {
@@ -1044,7 +1196,7 @@ object JuggernautEngine {
       }
     }
 
-    val desiredSnipes = rng.nextInt(2, 6) // 2..5
+    val desiredSnipes = rng.nextInt(3, 7) // 3..6 Demon Snipes
     val chosenSnipes = snipePool.shuffled(rng).take(desiredSnipes)
     val strikes = mutableListOf<DamnedSnipeStrike>()
 
@@ -1073,14 +1225,14 @@ object JuggernautEngine {
 
     return finishTurn(
       state = state.copy(
-        splitHazard = SplitBoardHazard(rows = splitRows, turnsRemaining = 2),
         apotheosisSkillCooldowns = nextCds,
         deadPawnRecords = deadPawns.mapValues { it.value.toList() },
         deadPieceRecords = deadPieces.mapValues { it.value.toList() },
         lastDamnedVfx = DamnedVfxEvent(
           id = nextSeq,
           bossCell = bossCell,
-          splitRows = splitRows,
+          splitRows = emptySet(),
+          halvedCols = halvedCols,
           strikes = strikes,
         ),
       ),

@@ -701,12 +701,78 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 4. Phase 2 Apotheosis: Damned (board halving crimson chasm + 2–5 staggered crimson snipes with BLACK & RED Impact Frame)
+    // 4. Phase 2 Apotheosis: Damned (board-halving divide across Left/Right 4x8 half + 3–6 staggered Demon Snipes with BLACK & RED Impact Frame)
     val dmp = damnedProgress.value
     if (damnedEvent != null && dmp < 1f) {
       val from = centerOf(damnedEvent.bossCell)
-      val fadeSplit = (1f - (dmp / 0.55f).coerceIn(0f, 1f))
-      if (fadeSplit > 0.01f && damnedEvent.splitRows.isNotEmpty()) {
+      val fadeSplit = (1f - (dmp / 0.62f).coerceIn(0f, 1f))
+      if (fadeSplit > 0.01f && damnedEvent.halvedCols.isNotEmpty()) {
+        val minC = damnedEvent.halvedCols.minOrNull() ?: 0
+        val maxC = damnedEvent.halvedCols.maxOrNull() ?: 3
+        val dispMinC = if (boardFlipped) (cols - 1 - maxC) else minC
+        val dispMaxC = if (boardFlipped) (cols - 1 - minC) else maxC
+        val halfX0 = dispMinC * cellW
+        val halfW = (dispMaxC - dispMinC + 1) * cellW
+        val cleaveProgress = (dmp / 0.18f).coerceIn(0f, 1f)
+
+        // Deep obsidian-crimson abyss across the halved 4x8 half of the chessboard
+        drawRect(
+          brush = Brush.horizontalGradient(
+            colors = listOf(
+              Color(0xFF090305).copy(alpha = fadeSplit * 0.78f),
+              Color(0xFF450A0A).copy(alpha = fadeSplit * 0.84f),
+              Color(0xFF991B1B).copy(alpha = fadeSplit * 0.76f),
+            ),
+            startX = halfX0,
+            endX = halfX0 + halfW,
+          ),
+          topLeft = Offset(halfX0, 0f),
+          size = Size(halfW, size.height),
+        )
+        // Crimson border framing the halved 4x8 zone
+        drawRect(
+          color = Color(0xFFFF1744).copy(alpha = fadeSplit * 0.90f),
+          topLeft = Offset(halfX0, 0f),
+          size = Size(halfW, size.height),
+          style = Stroke(width = 4.2f),
+        )
+
+        // Shatter fissure lines across the divided half
+        for (i in 0 until 7) {
+          val fy = size.height * ((i + 0.5f) / 7f)
+          val zig = Path().apply {
+            moveTo(halfX0, fy)
+            lineTo(halfX0 + halfW * 0.35f, fy + (if (i % 2 == 0) -cellH * 0.28f else cellH * 0.28f))
+            lineTo(halfX0 + halfW * 0.72f, fy + (if (i % 2 == 0) cellH * 0.22f else -cellH * 0.22f))
+            lineTo(halfX0 + halfW, fy)
+          }
+          drawPath(zig, Color.Black.copy(alpha = fadeSplit * 0.85f), style = Stroke(width = 4.0f))
+          drawPath(zig, Color(0xFFEF4444).copy(alpha = fadeSplit * 0.82f), style = Stroke(width = 1.8f))
+        }
+
+        // Massive vertical center chasm dividing the chessboard in half!
+        val seamX = size.width * 0.5f
+        val chasmPath = Path().apply {
+          val segs = 16
+          for (s in 0..segs) {
+            val t = s.toFloat() / segs
+            val jag = if (s == 0 || s == segs) 0f else sin(s * 2.9f + dmp * 8f) * cellW * 0.16f
+            val px = seamX + jag
+            val py = size.height * t * cleaveProgress
+            if (s == 0) moveTo(px, py) else lineTo(px, py)
+          }
+        }
+        drawPath(
+          path = chasmPath,
+          color = Color.Black.copy(alpha = fadeSplit),
+          style = Stroke(width = cellW * 0.38f, cap = StrokeCap.Round, join = StrokeJoin.Miter),
+        )
+        drawPath(
+          path = chasmPath,
+          color = Color(0xFFFF1744).copy(alpha = fadeSplit),
+          style = Stroke(width = cellW * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Miter),
+        )
+      } else if (fadeSplit > 0.01f && damnedEvent.splitRows.isNotEmpty()) {
         val topRow = damnedEvent.splitRows.minOrNull() ?: 3
         val botRow = damnedEvent.splitRows.maxOrNull() ?: 4
         val y0 = topRow * cellH
@@ -720,12 +786,9 @@ fun JuggernautVfxOverlay(
           topLeft = Offset(0f, y0),
           size = Size(size.width, bandH),
         )
-        val seamY = y0 + bandH * 0.5f
-        drawLine(Color.Black.copy(alpha = fadeSplit), Offset(0f, seamY), Offset(size.width, seamY), strokeWidth = cellH * 0.34f)
-        drawLine(Color(0xFFFF1744).copy(alpha = fadeSplit), Offset(0f, seamY), Offset(size.width, seamY), strokeWidth = cellH * 0.14f)
       }
 
-      // Check staggered Snipes for Black & Red Impact Frame + Crimson Snipe Beams
+      // Check staggered Demon Snipes for Black & Red Impact Frame + Crimson Snipe Beams
       val strikeWindow = 0.24f
       val impactWindow = 0.075f
       var impactColorBurst = false
@@ -739,8 +802,8 @@ fun JuggernautVfxOverlay(
         }
       }
       if (impactColorBurst) {
-        drawRect(color = Color.Black.copy(alpha = 0.78f), size = size)
-        // Sharp crimson impact speedlines radiating from the strike point
+        drawRect(color = Color.Black.copy(alpha = 0.80f), size = size)
+        // Sharp crimson impact speedlines radiating from the Demon Snipe point
         for (i in 0 until 14) {
           val ang = i * (2.0 * PI / 14.0) + dmp * 12.0
           val inner = cellW * 0.55f
@@ -754,12 +817,12 @@ fun JuggernautVfxOverlay(
         }
       }
 
-      damnedEvent.strikes.forEach { strike ->
+      damnedEvent.strikes.forEachIndexed { idx, strike ->
         val localT = ((dmp - strike.delayFraction) / strikeWindow).coerceIn(0f, 1f)
         if (dmp >= strike.delayFraction && localT < 1f) {
           val dst = centerOf(strike.targetCell)
           val sFade = (1f - localT).coerceIn(0f, 1f)
-          // Black outer casing + violent crimson beam core (instead of white)
+          // Black outer casing + violent crimson Demon Snipe core
           drawLine(
             color = Color.Black.copy(alpha = sFade * 0.94f),
             start = from,
@@ -781,7 +844,7 @@ fun JuggernautVfxOverlay(
             strokeWidth = cellW * 0.10f * sFade + 1.5f,
             cap = StrokeCap.Round,
           )
-          // Impact crimson X shatter on sniped piece
+          // Impact crimson X shatter on Demon Sniped piece
           val xr = cellW * (0.34f + localT * 0.62f)
           drawCircle(
             color = Color(0xFFEF4444).copy(alpha = sFade * 0.85f),
@@ -791,6 +854,25 @@ fun JuggernautVfxOverlay(
           )
           drawLine(Color(0xFFFF1744).copy(alpha = sFade), Offset(dst.x - xr, dst.y - xr), Offset(dst.x + xr, dst.y + xr), strokeWidth = 4.5f * sFade + 1f)
           drawLine(Color(0xFFFF1744).copy(alpha = sFade), Offset(dst.x + xr, dst.y - xr), Offset(dst.x - xr, dst.y + xr), strokeWidth = 4.5f * sFade + 1f)
+
+          if (idx == 0) {
+            val tag = textMeasurer.measure(
+              text = "DEMON SNIPE",
+              style = TextStyle(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.sp,
+                color = Color(0xFFFF1744).copy(alpha = sFade),
+              ),
+            )
+            drawText(
+              tag,
+              topLeft = Offset(
+                (dst.x - tag.size.width * 0.5f).coerceIn(4f, size.width - tag.size.width - 4f),
+                (dst.y - xr - tag.size.height - 4f).coerceAtLeast(4f),
+              ),
+            )
+          }
         }
       }
     }

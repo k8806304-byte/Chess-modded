@@ -116,6 +116,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun ChessBoard(
@@ -360,8 +361,12 @@ fun ChessBoard(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val startPos = down.position
 
-                // Effort live 2s drag beam handler (Apotheosis Skill 2)
+                // Effort live 2.0s strict drag beam handler (Apotheosis Skill 2)
                 if (latestPendingTargeting is PendingTargeting.ApotheosisEffortBeam) {
+                  val beamStartMs = System.currentTimeMillis()
+                  val totalMs = JuggernautEngine.EFFORT_DURATION_MS
+                  val tickIntervalMs = JuggernautEngine.EFFORT_TICK_INTERVAL_MS
+                  val maxTicks = (totalMs / tickIntervalMs).toInt()
                   var curTip = Offset(
                     (startPos.x / innerSidePx).coerceIn(0f, 1f),
                     (startPos.y / innerSidePx).coerceIn(0f, 1f),
@@ -398,15 +403,7 @@ fun ChessBoard(
                     return hits
                   }
 
-                  val effortJob = holdScope.launch {
-                    val maxTicks = (JuggernautEngine.EFFORT_DURATION_MS / JuggernautEngine.EFFORT_TICK_INTERVAL_MS).toInt()
-                    for (tick in 0 until maxTicks) {
-                      delay(JuggernautEngine.EFFORT_TICK_INTERVAL_MS)
-                      val tipSnap = activeEffortTipNorm ?: curTip
-                      val hits = computeBeamHitCells(tipSnap)
-                      latestOnEffortBeamTick(hits, tipSnap.x, tipSnap.y)
-                      if (latestSnapshot.isTerminal) break
-                    }
+                  fun finishBeamOnce() {
                     if (!finished) {
                       finished = true
                       activeEffortTipNorm = null
@@ -414,30 +411,53 @@ fun ChessBoard(
                     }
                   }
 
+                  val effortJob = holdScope.launch {
+                    for (tick in 1..maxTicks) {
+                      val deadline = beamStartMs + tick * tickIntervalMs
+                      val sleepMs = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+                      if (sleepMs > 0L) delay(sleepMs)
+                      if (finished || System.currentTimeMillis() - beamStartMs > totalMs + 30L) break
+                      val tipSnap = activeEffortTipNorm ?: curTip
+                      val hits = computeBeamHitCells(tipSnap)
+                      latestOnEffortBeamTick(hits, tipSnap.x, tipSnap.y)
+                      if (latestSnapshot.isTerminal) break
+                    }
+                    finishBeamOnce()
+                  }
+
                   try {
-                    while (true) {
-                      val event = awaitPointerEvent()
+                    while (!finished) {
+                      val remMs = (totalMs - (System.currentTimeMillis() - beamStartMs)).coerceAtLeast(0L)
+                      if (remMs == 0L) {
+                        effortJob.cancel()
+                        finishBeamOnce()
+                        break
+                      }
+                      val event = withTimeoutOrNull(remMs) { awaitPointerEvent() }
+                      if (event == null || finished || System.currentTimeMillis() - beamStartMs >= totalMs) {
+                        effortJob.cancel()
+                        finishBeamOnce()
+                        break
+                      }
                       val change = event.changes.firstOrNull { it.id == down.id } ?: break
                       if (!change.pressed) {
                         effortJob.cancel()
-                        if (!finished) {
-                          finished = true
-                          activeEffortTipNorm = null
-                          latestOnEffortBeamFinish()
-                        }
+                        finishBeamOnce()
                         change.consume()
                         break
                       }
                       change.consume()
-                      curTip = Offset(
-                        (change.position.x / innerSidePx).coerceIn(0f, 1f),
-                        (change.position.y / innerSidePx).coerceIn(0f, 1f),
-                      )
-                      activeEffortTipNorm = curTip
+                      if (!finished) {
+                        curTip = Offset(
+                          (change.position.x / innerSidePx).coerceIn(0f, 1f),
+                          (change.position.y / innerSidePx).coerceIn(0f, 1f),
+                        )
+                        activeEffortTipNorm = curTip
+                      }
                     }
                   } finally {
                     effortJob.cancel()
-                    activeEffortTipNorm = null
+                    finishBeamOnce()
                   }
                   return@awaitEachGesture
                 }
@@ -980,13 +1000,15 @@ fun ChessBoard(
                   }
 
                   if (legalMove != null) {
-                    if (legalMove.capturedPiece != null) {
+                    val isOrbCaptureTarget =
+                      snapshot.gameMode == GameMode.JUGGERNAUT && cell == snapshot.activeOrbCell
+                    if (legalMove.capturedPiece != null || isOrbCaptureTarget) {
                       Box(
                         modifier =
                           Modifier.fillMaxSize(0.88f)
                             .border(
                               width = (squareSideDp * 0.09f).coerceAtLeast(2.dp),
-                              color = Color(0x661C1917),
+                              color = if (isOrbCaptureTarget) Color(0xCC22D3EE) else Color(0x661C1917),
                               shape = CircleShape,
                             )
                       )
