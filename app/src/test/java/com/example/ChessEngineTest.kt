@@ -181,7 +181,9 @@ class ChessEngineTest {
 
     assertTrue(snap.arcaneMode)
 
-    // Hit 4 more times -> Phase 1 defeated (4->0) -> awakens Phase 2 (Apotheosis, 3 HP) at middle top (0,4) & stationary!
+    // Hit 4 more times -> Phase 1 defeated (4->0) -> awakens Phase 2 (Apotheosis, 3 HP) at center-displaced (3,4) & stationary!
+    val apotheosisHome = com.example.chess.JuggernautEngine.APOTHEOSIS_HOME_CELL
+    assertEquals(BoardCell(3, 4), apotheosisHome)
     repeat(4) {
       snap = snap.copy(turn = PieceColor.WHITE)
       val hit = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 2)).first { it.to == BoardCell(0, 2) }
@@ -189,50 +191,47 @@ class ChessEngineTest {
     }
     assertNull(snap.winner)
     assertEquals(2, snap.juggernautPhase)
-    assertEquals(PieceType.JUGGERNAUT, snap.board[0][4]?.type)
+    assertEquals(PieceType.JUGGERNAUT, snap.board[3][4]?.type)
     assertNull(snap.board[0][2])
-    assertEquals(3, snap.cellMeta[bossStart]?.hp)
+    assertEquals(3, snap.cellMeta[apotheosisHome]?.hp)
     // Phase 2 Apotheosis is stationary on Black's turn
-    assertTrue(MultiplayerChessEngine.legalMovesFrom(snap.copy(turn = PieceColor.BLACK), bossStart).isEmpty())
+    assertTrue(MultiplayerChessEngine.legalMovesFrom(snap.copy(turn = PieceColor.BLACK), apotheosisHome).isEmpty())
 
-    // Move Queen from (3, 2) to (3, 4) and land 1st Phase 2 hit -> Boss HP 3 -> 2 and Queen bounces back to home cell (7, 3)!
+    // Queen at (3, 2) lands 1st Phase 2 hit on (3, 4) -> Boss HP 3 -> 2 and Queen bounces back to home cell (7, 3)!
     snap = snap.copy(turn = PieceColor.WHITE)
-    val alignQueen = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 2)).first { it.to == BoardCell(3, 4) }
-    snap = MultiplayerChessEngine.applyMove(snap, alignQueen)
-    snap = snap.copy(turn = PieceColor.WHITE)
-    val p2Hit1 = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 4)).first { it.to == bossStart }
+    val p2Hit1 = MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 2)).first { it.to == apotheosisHome }
     snap = MultiplayerChessEngine.applyMove(snap, p2Hit1)
-    assertEquals(2, snap.cellMeta[bossStart]?.hp)
-    assertNull(snap.board[3][4])
+    assertEquals(2, snap.cellMeta[apotheosisHome]?.hp)
+    assertNull(snap.board[3][2])
     assertEquals(PieceType.QUEEN, snap.board[7][3]?.type)
 
-    // Walk Queen back (7,3)->(4,0)->(0,4) for 2nd hit -> HP 2 -> 1 and bounced to (7,3) again
+    // Walk Queen (7,3)->(3,3)->(3,4) for 2nd hit -> HP 2 -> 1 and bounced back to (7,3) again
     snap = snap.copy(turn = PieceColor.WHITE)
     snap = MultiplayerChessEngine.applyMove(
       snap,
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 3)).first { it.to == BoardCell(4, 0) },
+      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 3)).first { it.to == BoardCell(3, 3) },
     )
     snap = snap.copy(turn = PieceColor.WHITE)
     snap = MultiplayerChessEngine.applyMove(
       snap,
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(4, 0)).first { it.to == bossStart },
+      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 3)).first { it.to == apotheosisHome },
     )
-    assertEquals(1, snap.cellMeta[bossStart]?.hp)
+    assertEquals(1, snap.cellMeta[apotheosisHome]?.hp)
     assertEquals(PieceType.QUEEN, snap.board[7][3]?.type)
 
-    // Walk Queen back (7,3)->(4,0)->(0,4) for 3rd fatal hit -> White wins!
+    // Walk Queen (7,3)->(3,3)->(3,4) for 3rd fatal hit -> White wins!
     snap = snap.copy(turn = PieceColor.WHITE)
     snap = MultiplayerChessEngine.applyMove(
       snap,
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 3)).first { it.to == BoardCell(4, 0) },
+      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(7, 3)).first { it.to == BoardCell(3, 3) },
     )
     snap = snap.copy(turn = PieceColor.WHITE)
     snap = MultiplayerChessEngine.applyMove(
       snap,
-      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(4, 0)).first { it.to == bossStart },
+      MultiplayerChessEngine.legalMovesFrom(snap, BoardCell(3, 3)).first { it.to == apotheosisHome },
     )
     assertEquals(PieceColor.WHITE, snap.winner)
-    assertEquals(PieceType.QUEEN, snap.board[0][4]?.type)
+    assertEquals(PieceType.QUEEN, snap.board[3][4]?.type)
   }
 
   @Test

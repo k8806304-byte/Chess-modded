@@ -48,7 +48,7 @@ enum class ApotheosisSkill(
     label = "Effort",
     shortLabel = "Effort",
     cooldown = 1,
-    desc = "Hold & drag a 2s beam across the board (0.25 dmg per 0.5s)",
+    desc = "Hold & drag a 2s rainbow laser (0.25 dmg per 0.5s)",
   ),
   LOCKED(
     label = "No third skill yet",
@@ -133,7 +133,8 @@ object JuggernautEngine {
   const val BOARD_SIZE = 8
   const val BOSS_MAX_HP = 5
   const val APOTHEOSIS_MAX_HP = 3
-  val APOTHEOSIS_HOME_CELL = BoardCell(0, 4)
+  val BOSS_START_CELL = BoardCell(0, 4)
+  val APOTHEOSIS_HOME_CELL = BoardCell(3, 4)
   const val ORB_ZAP_RANGE = 2
   const val ORB_STUN_MIN_TURNS = 2
   const val ORB_STUN_MAX_TURNS = 6
@@ -168,7 +169,7 @@ object JuggernautEngine {
     }
 
     // Black Juggernaut Boss (Black King visual, Rook movement, 5 HP, cannot attack)
-    val bossStart = APOTHEOSIS_HOME_CELL
+    val bossStart = BOSS_START_CELL
     grid[bossStart.row][bossStart.col] = Piece(PieceColor.BLACK, PieceType.JUGGERNAUT)
     meta[bossStart] = PieceMeta(hp = BOSS_MAX_HP)
 
@@ -464,7 +465,7 @@ object JuggernautEngine {
     return fromCell
   }
 
-  /** Relocates boss cleanly to APOTHEOSIS_HOME_CELL (0,4) upon awakening Phase 2, keeping any occupant White piece safe. */
+  /** Relocates boss cleanly to APOTHEOSIS_HOME_CELL (3,4) in the center arena upon awakening Phase 2, keeping any occupant White piece safe. */
   private fun placeApotheosisAtMiddleTop(
     state: MultiSnapshot,
     grid: MutableList<MutableList<Piece?>>,

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -47,6 +48,7 @@ import com.example.chess.OrbDisconnectVfxEvent
 import com.example.chess.ScourgeRecoilVfxEvent
 import com.example.chess.UnstableOrbVfxEvent
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -79,6 +81,7 @@ fun JuggernautVfxOverlay(
   val illusionProgress = remember { Animatable(1f) }
   val damnedProgress = remember { Animatable(1f) }
   val effortTickProgress = remember { Animatable(1f) }
+  val apotheosisTitleProgress = remember { Animatable(1f) }
 
   val orbEvent: UnstableOrbVfxEvent? = snapshot.lastUnstableOrbVfx
   val disconnectEvent: OrbDisconnectVfxEvent? = snapshot.lastOrbDisconnectVfx
@@ -167,6 +170,14 @@ fun JuggernautVfxOverlay(
       effortTickProgress.animateTo(1f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
     }
   }
+  LaunchedEffect(isApotheosis) {
+    if (isApotheosis) {
+      apotheosisTitleProgress.snapTo(0f)
+      apotheosisTitleProgress.animateTo(1f, tween(durationMillis = 3200, easing = LinearEasing))
+    } else {
+      apotheosisTitleProgress.snapTo(1f)
+    }
+  }
 
   val anyActive =
     isApotheosis ||
@@ -183,7 +194,8 @@ fun JuggernautVfxOverlay(
       hitProgress.value < 1f ||
       illusionProgress.value < 1f ||
       damnedProgress.value < 1f ||
-      effortTickProgress.value < 1f
+      effortTickProgress.value < 1f ||
+      apotheosisTitleProgress.value < 1f
 
   if (!anyActive) return
 
@@ -877,129 +889,97 @@ fun JuggernautVfxOverlay(
       }
     }
 
-    // 5. Phase 2 Apotheosis: Effort live continuous drag beam (2s, 0.25 dmg per 0.5s)
+    // 5. Phase 2 Apotheosis: Effort live continuous Prismatic Crystal Rainbow Laser (2s, 0.25 dmg per 0.5s)
     val bossCell = JuggernautEngine.findBossCell(snapshot.board)
     val liveTip = activeEffortTipNorm
     val etp = effortTickProgress.value
     if (bossCell != null && liveTip != null) {
       val origin = centerOf(bossCell)
       val tip = Offset(liveTip.x.coerceIn(0f, 1f) * size.width, liveTip.y.coerceIn(0f, 1f) * size.height)
-      val pulse = 1f + sin(phase * 9f) * 0.14f
-      // Outer violent crimson-gold-violet energy beam
-      drawLine(
-        color = Color(0xFF7F1D1D).copy(alpha = 0.84f),
-        start = origin,
-        end = tip,
-        strokeWidth = cellW * 0.88f * pulse,
-        cap = StrokeCap.Round,
+      drawPrismaticCrystalLaser(
+        origin = origin,
+        tip = tip,
+        cellW = cellW,
+        phase = phase,
       )
-      drawLine(
-        color = Color(0xFFFF1744).copy(alpha = 0.92f),
-        start = origin,
-        end = tip,
-        strokeWidth = cellW * 0.48f * pulse,
-        cap = StrokeCap.Round,
-      )
-      drawLine(
-        color = Color(0xFFFDE047).copy(alpha = 0.92f),
-        start = origin,
-        end = tip,
-        strokeWidth = cellW * 0.22f * pulse,
-        cap = StrokeCap.Round,
-      )
-      drawLine(
-        color = Color.White,
-        start = origin,
-        end = tip,
-        strokeWidth = cellW * 0.08f,
-        cap = StrokeCap.Round,
-      )
-      // Crackling helix around beam
-      val bdx = tip.x - origin.x
-      val bdy = tip.y - origin.y
-      val blen = hypot(bdx, bdy).coerceAtLeast(1f)
-      val bnx = -bdy / blen
-      val bny = bdx / blen
-      val helix = Path().apply {
-        val steps = 14
-        for (i in 0..steps) {
-          val t = i.toFloat() / steps
-          val w = if (i == 0 || i == steps) 0f else sin(i * 1.9f - phase * 10f) * cellW * 0.42f
-          val px = origin.x + bdx * t + bnx * w
-          val py = origin.y + bdy * t + bny * w
-          if (i == 0) moveTo(px, py) else lineTo(px, py)
-        }
-      }
-      drawPath(helix, Color(0xFF00E5FF).copy(alpha = 0.88f), style = Stroke(width = 3.2f, cap = StrokeCap.Round))
-      drawCircle(
-        brush = Brush.radialGradient(
-          listOf(Color.White, Color(0xFFFF1744).copy(alpha = 0.85f), Color.Transparent),
-          center = tip,
-          radius = cellW * 0.95f * pulse,
-        ),
-        radius = cellW * 0.95f * pulse,
+      drawPrismaticCrystalImpact(
         center = tip,
+        cellW = cellW,
+        progress = ((phase / (2f * PI.toFloat())) % 1f),
+        isLiveTip = true,
+        phase = phase,
       )
     }
 
+    // Replicated Prismatic Crystal Impact animation on every struck enemy cell
     if (effortEvent != null && etp < 1f) {
-      val eFade = (1f - etp).coerceIn(0f, 1f)
       effortEvent.hitCells.forEach { hc ->
-        val pt = centerOf(hc)
-        drawCircle(
-          color = Color(0xFFFF1744).copy(alpha = eFade * 0.65f),
-          radius = cellW * (0.28f + etp * 0.56f),
-          center = pt,
-          style = Stroke(width = 4.2f * eFade + 1.2f),
-        )
-        drawCircle(
-          color = Color(0xFFFDE047).copy(alpha = eFade * 0.9f),
-          radius = cellW * (0.18f + etp * 0.40f),
-          center = pt,
-          style = Stroke(width = 2.4f * eFade),
+        drawPrismaticCrystalImpact(
+          center = centerOf(hc),
+          cellW = cellW,
+          progress = etp,
+          isLiveTip = false,
+          phase = phase,
         )
       }
     }
 
-    // 6. Phase 2 "Apotheosis" label centered on Boss (rainbow violent bold font, NO flash frame effect)
-    if (isApotheosis && bossCell != null) {
-      val bpPt = centerOf(bossCell)
-      val fontSp = (cellW / density * 0.24f).coerceIn(10f, 16f).sp
-      val rainbowTextBrush = Brush.horizontalGradient(
-        colors = listOf(
-          Color(0xFFFF1744),
-          Color(0xFFFF9100),
-          Color(0xFFFFEA00),
-          Color(0xFF00E676),
-          Color(0xFF00E5FF),
-          Color(0xFF7C4DFF),
-          Color(0xFFFF4081),
+    // 6. Phase 2 "Apotheosis" title: purely middle horizontally with vertical displacement, fading softly
+    val titleP = apotheosisTitleProgress.value
+    if (isApotheosis && bossCell != null && titleP < 1f) {
+      val rawAlpha =
+        when {
+          titleP < 0.18f -> {
+            val u = (titleP / 0.18f).coerceIn(0f, 1f)
+            u * u * (3f - 2f * u)
+          }
+          titleP < 0.52f -> 1f
+          else -> {
+            val u = ((titleP - 0.52f) / 0.48f).coerceIn(0f, 1f)
+            val smooth = 1f - (u * u * (3f - 2f * u))
+            smooth * smooth
+          }
+        }.coerceIn(0f, 1f)
+
+      if (rawAlpha > 0.01f) {
+        val fontSp = (cellW / density * 0.34f).coerceIn(13f, 22f).sp
+        val rainbowTextBrush = Brush.horizontalGradient(
+          colors = listOf(
+            Color(0xFFFF1744),
+            Color(0xFFFF9100),
+            Color(0xFFFFEA00),
+            Color(0xFF00E676),
+            Color(0xFF00E5FF),
+            Color(0xFF7C4DFF),
+            Color(0xFFFF4081),
+          )
         )
-      )
-      val labelStr = "Apotheosis"
-      val darkOutline = textMeasurer.measure(
-        text = labelStr,
-        style = TextStyle(
-          fontSize = fontSp,
-          fontWeight = FontWeight.Black,
-          letterSpacing = 0.8.sp,
-          color = Color.Black,
-          drawStyle = Stroke(width = 5.5f, join = StrokeJoin.Round),
-        ),
-      )
-      val rainbowFill = textMeasurer.measure(
-        text = labelStr,
-        style = TextStyle(
-          fontSize = fontSp,
-          fontWeight = FontWeight.Black,
-          letterSpacing = 0.8.sp,
-          brush = rainbowTextBrush,
-        ),
-      )
-      val tx = bpPt.x - rainbowFill.size.width * 0.5f
-      val ty = bpPt.y - rainbowFill.size.height * 0.5f
-      drawText(darkOutline, topLeft = Offset(tx, ty))
-      drawText(rainbowFill, topLeft = Offset(tx, ty))
+        val labelStr = "Apotheosis"
+        val darkOutline = textMeasurer.measure(
+          text = labelStr,
+          style = TextStyle(
+            fontSize = fontSp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 1.2.sp,
+            color = Color.Black,
+            drawStyle = Stroke(width = 6.5f, join = StrokeJoin.Round),
+          ),
+        )
+        val rainbowFill = textMeasurer.measure(
+          text = labelStr,
+          style = TextStyle(
+            fontSize = fontSp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 1.2.sp,
+            brush = rainbowTextBrush,
+          ),
+        )
+        // Purely horizontally centered in the board with gentle vertical displacement above exact middle
+        val tx = size.width * 0.5f - rainbowFill.size.width * 0.5f
+        val ty = (size.height * 0.5f - cellH * 0.92f - cellH * 0.16f * titleP) - rainbowFill.size.height * 0.5f
+        drawText(darkOutline, topLeft = Offset(tx, ty), alpha = rawAlpha)
+        drawText(rainbowFill, topLeft = Offset(tx, ty), alpha = rawAlpha)
+      }
     }
 
     // 7. Boss Hit impact ring + shard flash
@@ -1556,4 +1536,354 @@ private fun DrawScope.drawIrregularScourgeTile(
     radius = baseR * 1.18f,
     center = heatCenter,
   )
+}
+
+private fun sampleLaserSpectrum(t: Float): Color {
+  val stops = listOf(
+    0.00f to Color(0xFFFF1744),
+    0.16f to Color(0xFFFF7A00),
+    0.32f to Color(0xFFFFEA00),
+    0.48f to Color(0xFF00E676),
+    0.64f to Color(0xFF00E5FF),
+    0.78f to Color(0xFF2979FF),
+    0.90f to Color(0xFF9333EA),
+    1.00f to Color(0xFFFF00AA),
+  )
+  val clamped = t.coerceIn(0f, 1f)
+  for (i in 0 until stops.lastIndex) {
+    val (t0, c0) = stops[i]
+    val (t1, c1) = stops[i + 1]
+    if (clamped <= t1) {
+      val frac = ((clamped - t0) / (t1 - t0).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+      return lerp(c0, c1, frac)
+    }
+  }
+  return stops.last().second
+}
+
+/**
+ * Replicates the prismatic crystal rainbow laser beam:
+ * - Foreshortened crimson-magenta concentric muzzle halo rings + radial needle spikes at origin
+ * - Full-spectrum jagged crystal prism sheath (Red -> Orange -> Yellow -> Green -> Cyan -> Blue -> Violet -> Magenta)
+ * - Diagonal white crystal facet glints + blinding white core needle tapering to a crystal spearhead
+ * - Detached rainbow diamond shards flanking the beam
+ */
+private fun DrawScope.drawPrismaticCrystalLaser(
+  origin: Offset,
+  tip: Offset,
+  cellW: Float,
+  phase: Float,
+) {
+  val dx = tip.x - origin.x
+  val dy = tip.y - origin.y
+  val rawLen = hypot(dx, dy)
+  val len = rawLen.coerceAtLeast(cellW * 0.85f)
+  val angleDeg = if (rawLen < 1f) 0f else Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+
+  rotate(degrees = angleDeg, pivot = origin) {
+    val ox = origin.x
+    val oy = origin.y
+    val pulse = 1f + sin(phase * 10f) * 0.08f
+
+    // 1. Concentric foreshortened crimson-magenta-orange muzzle halo rings (left side of reference)
+    val haloCx = ox - cellW * 0.03f
+    drawOval(
+      color = Color(0x55FF1744),
+      topLeft = Offset(haloCx - cellW * 0.34f, oy - cellW * 1.18f),
+      size = Size(cellW * 0.68f, cellW * 2.36f),
+    )
+    drawOval(
+      brush = Brush.verticalGradient(
+        listOf(Color(0xFFFF1744), Color(0xFFFF5252), Color(0xFFFF007F)),
+        startY = oy - cellW * 1.04f,
+        endY = oy + cellW * 1.04f,
+      ),
+      topLeft = Offset(haloCx - cellW * 0.27f, oy - cellW * 1.04f),
+      size = Size(cellW * 0.54f, cellW * 2.08f),
+      style = Stroke(width = cellW * 0.068f),
+    )
+    drawOval(
+      color = Color.White.copy(alpha = 0.78f),
+      topLeft = Offset(haloCx - cellW * 0.27f, oy - cellW * 1.04f),
+      size = Size(cellW * 0.54f, cellW * 2.08f),
+      style = Stroke(width = cellW * 0.018f),
+    )
+    drawOval(
+      color = Color(0xFFFF3D00).copy(alpha = 0.92f),
+      topLeft = Offset(haloCx - cellW * 0.19f, oy - cellW * 0.74f),
+      size = Size(cellW * 0.38f, cellW * 1.48f),
+      style = Stroke(width = cellW * 0.056f),
+    )
+    drawOval(
+      color = Color(0xFFFF9100).copy(alpha = 0.95f),
+      topLeft = Offset(haloCx - cellW * 0.11f, oy - cellW * 0.45f),
+      size = Size(cellW * 0.22f, cellW * 0.90f),
+      style = Stroke(width = cellW * 0.042f),
+    )
+
+    // Radial crimson crystal spikes around the muzzle ring
+    val muzzleAngles = listOf(-92f, -66f, -38f, 38f, 66f, 92f, 138f, 180f, -138f)
+    muzzleAngles.forEachIndexed { idx, deg ->
+      val rad = (deg * PI / 180.0).toFloat()
+      val rx = cellW * 0.22f
+      val ry = cellW * 0.88f
+      val root = Offset(haloCx + cos(rad) * rx * 0.78f, oy + sin(rad) * ry * 0.78f)
+      val reachMul = if (idx == 0 || idx == 5) 1.56f else 1.24f
+      val sTip = Offset(haloCx + cos(rad) * rx * reachMul * 1.35f, oy + sin(rad) * ry * reachMul)
+      drawFacetedCrystalBlade(
+        root = root,
+        tip = sTip,
+        halfWidth = cellW * 0.052f,
+        lightColor = Color(0xFFFFCDD2),
+        midColor = Color(0xFFFF1744),
+        deepColor = Color(0xFF991B1B),
+      )
+    }
+
+    // 2. Jagged Rainbow Crystal Prism Laser Body
+    val rainbowBrush = Brush.linearGradient(
+      colorStops = arrayOf(
+        0.00f to Color.White,
+        0.07f to Color(0xFFFF1744),
+        0.20f to Color(0xFFFF7A00),
+        0.34f to Color(0xFFFFEA00),
+        0.49f to Color(0xFF00E676),
+        0.64f to Color(0xFF00E5FF),
+        0.78f to Color(0xFF2979FF),
+        0.90f to Color(0xFF8B5CF6),
+        1.00f to Color(0xFFFF00AA),
+      ),
+      start = Offset(ox, oy),
+      end = Offset(ox + len, oy),
+    )
+
+    val segs = (len / (cellW * 0.24f)).toInt().coerceIn(7, 24)
+    val baseHalf = cellW * 0.34f * pulse
+
+    fun buildCrystalSheathPath(widthScale: Float): Path {
+      val topPts = mutableListOf<Offset>()
+      val botPts = mutableListOf<Offset>()
+      topPts.add(Offset(ox, oy - baseHalf * 0.42f * widthScale))
+      botPts.add(Offset(ox, oy + baseHalf * 0.42f * widthScale))
+
+      for (i in 1 until segs) {
+        val t = i.toFloat() / segs
+        val xBase = ox + len * t
+        val env = when {
+          t < 0.12f -> 0.65f + (t / 0.12f) * 0.35f
+          t > 0.84f -> ((1f - t) / 0.16f).coerceAtLeast(0.18f) * 1.15f
+          else -> 0.96f + t * 0.16f
+        }
+        val isSpike = i % 2 == 1
+        val waveTop = 1f + sin(phase * 11f + i * 1.7f) * 0.18f
+        val waveBot = 1f + cos(phase * 11f + i * 1.9f) * 0.18f
+        val spikeForward = if (isSpike) cellW * 0.13f else -cellW * 0.03f
+        val topMag = if (isSpike) baseHalf * (1.28f * waveTop) else baseHalf * 0.56f
+        val botMag = if (isSpike) baseHalf * (1.24f * waveBot) else baseHalf * 0.56f
+        topPts.add(Offset((xBase + spikeForward).coerceAtMost(ox + len * 0.97f), oy - topMag * env * widthScale))
+        botPts.add(Offset((xBase + spikeForward * 0.85f).coerceAtMost(ox + len * 0.97f), oy + botMag * env * widthScale))
+      }
+
+      return Path().apply {
+        moveTo(topPts.first().x, topPts.first().y)
+        for (i in 1 until topPts.size) {
+          lineTo(topPts[i].x, topPts[i].y)
+        }
+        lineTo(ox + len, oy) // Sharp crystalline spearhead tip
+        for (i in botPts.indices.reversed()) {
+          lineTo(botPts[i].x, botPts[i].y)
+        }
+        close()
+      }
+    }
+
+    val outerGlowPath = buildCrystalSheathPath(widthScale = 1.38f)
+    drawPath(outerGlowPath, brush = rainbowBrush, alpha = 0.28f)
+
+    val crystalSheathPath = buildCrystalSheathPath(widthScale = 1.0f)
+    drawPath(crystalSheathPath, brush = rainbowBrush, alpha = 0.95f)
+    drawPath(
+      crystalSheathPath,
+      color = Color.White.copy(alpha = 0.86f),
+      style = Stroke(width = 1.7f, join = StrokeJoin.Miter),
+    )
+
+    // Diagonal crystal prism facet highlights inside the sheath
+    val facetCount = (segs / 2).coerceAtLeast(3)
+    for (f in 1..facetCount) {
+      val ft = (f.toFloat() / (facetCount + 1)).coerceIn(0.08f, 0.90f)
+      val fx = ox + len * ft
+      val fHalf = baseHalf * (0.72f - (ft - 0.5f).let { it * it } * 0.3f)
+      drawLine(
+        color = Color.White.copy(alpha = 0.62f),
+        start = Offset(fx - cellW * 0.14f, oy - fHalf),
+        end = Offset(fx + cellW * 0.14f, oy + fHalf * 0.25f),
+        strokeWidth = 1.8f,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = Color.White.copy(alpha = 0.50f),
+        start = Offset(fx - cellW * 0.10f, oy + fHalf),
+        end = Offset(fx + cellW * 0.16f, oy - fHalf * 0.25f),
+        strokeWidth = 1.6f,
+        cap = StrokeCap.Round,
+      )
+    }
+
+    // 3. Blinding White Inner Core Spearhead
+    val whiteCore = Path().apply {
+      moveTo(ox, oy - cellW * 0.16f * pulse)
+      lineTo(ox + len * 0.14f, oy - cellW * 0.085f * pulse)
+      lineTo(ox + len * 0.88f, oy - cellW * 0.068f * pulse)
+      lineTo(ox + len * 0.99f, oy)
+      lineTo(ox + len * 0.88f, oy + cellW * 0.068f * pulse)
+      lineTo(ox + len * 0.14f, oy + cellW * 0.085f * pulse)
+      lineTo(ox, oy + cellW * 0.16f * pulse)
+      close()
+    }
+    drawPath(whiteCore, Color.White.copy(alpha = 0.55f), style = Stroke(width = cellW * 0.09f, join = StrokeJoin.Round))
+    drawPath(whiteCore, Color.White)
+
+    // 4. Detached floating rainbow crystal shards streaking along the flanks
+    val shardFracs = floatArrayOf(0.20f, 0.30f, 0.41f, 0.53f, 0.64f, 0.75f, 0.84f, 0.91f)
+    shardFracs.forEachIndexed { idx, sf ->
+      val flowT = ((sf + (phase / (2f * PI.toFloat())) * 0.22f) % 0.86f + 0.12f).coerceIn(0.12f, 0.96f)
+      val sideSign = if (idx % 2 == 0) -1f else 1f
+      val sx = ox + len * flowT
+      val sy = oy + sideSign * (baseHalf * (1.35f + (idx % 3) * 0.22f))
+      val shardCol = sampleLaserSpectrum(flowT)
+      drawFacetedCrystalBlade(
+        root = Offset(sx - cellW * 0.12f, sy - sideSign * cellW * 0.03f),
+        tip = Offset(sx + cellW * 0.14f, sy + sideSign * cellW * 0.04f),
+        halfWidth = cellW * 0.055f,
+        lightColor = Color.White,
+        midColor = shardCol,
+        deepColor = shardCol.copy(alpha = 0.85f),
+        isDoubleTip = true,
+      )
+    }
+
+    // 5. Blinding white starburst flare at muzzle hub
+    drawCircle(
+      brush = Brush.radialGradient(
+        listOf(Color.White, Color(0xFFFFD54F).copy(alpha = 0.72f), Color.Transparent),
+        center = Offset(ox, oy),
+        radius = cellW * 0.48f * pulse,
+      ),
+      radius = cellW * 0.48f * pulse,
+      center = Offset(ox, oy),
+    )
+    for (sp in 0 until 6) {
+      val sAng = sp * (PI / 3.0) + phase * 0.4f
+      val sLen = cellW * (if (sp % 2 == 0) 0.42f else 0.28f) * pulse
+      drawLine(
+        color = Color.White.copy(alpha = 0.92f),
+        start = Offset(ox - (cos(sAng) * sLen).toFloat(), oy - (sin(sAng) * sLen).toFloat()),
+        end = Offset(ox + (cos(sAng) * sLen).toFloat(), oy + (sin(sAng) * sLen).toFloat()),
+        strokeWidth = 2.4f,
+        cap = StrokeCap.Round,
+      )
+    }
+  }
+}
+
+/**
+ * Replicates the Prismatic Crystal Impact animation both at the live laser tip and on hit enemy pieces:
+ * expanding concentric crimson-cyan-magenta rings, radial rainbow crystal spikes, scattering shards, & white core flare.
+ */
+private fun DrawScope.drawPrismaticCrystalImpact(
+  center: Offset,
+  cellW: Float,
+  progress: Float,
+  isLiveTip: Boolean,
+  phase: Float,
+) {
+  val fade = if (isLiveTip) 0.92f else (1f - progress).coerceIn(0f, 1f)
+  if (fade <= 0.01f) return
+  val expand = if (isLiveTip) 0.34f + 0.14f * sin(phase * 12f) else 0.22f + progress * 0.76f
+  val ringPulse = if (isLiveTip) 1f + 0.12f * cos(phase * 11f) else 1f
+
+  // Outer prismatic burst glow
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(
+        Color.White.copy(alpha = 0.85f * fade),
+        Color(0xFFFF00AA).copy(alpha = 0.55f * fade),
+        Color(0xFF00E5FF).copy(alpha = 0.36f * fade),
+        Color.Transparent,
+      ),
+      center = center,
+      radius = cellW * (expand + 0.45f) * ringPulse,
+    ),
+    radius = cellW * (expand + 0.45f) * ringPulse,
+    center = center,
+  )
+
+  // Concentric prismatic shockwave rings
+  drawCircle(
+    brush = Brush.sweepGradient(
+      colors = listOf(
+        Color(0xFFFF1744).copy(alpha = fade),
+        Color(0xFFFFEA00).copy(alpha = fade),
+        Color(0xFF00E676).copy(alpha = fade),
+        Color(0xFF00E5FF).copy(alpha = fade),
+        Color(0xFFFF00AA).copy(alpha = fade),
+        Color(0xFFFF1744).copy(alpha = fade),
+      ),
+      center = center,
+    ),
+    radius = cellW * expand * ringPulse,
+    center = center,
+    style = Stroke(width = (cellW * 0.075f * fade).coerceAtLeast(1.8f)),
+  )
+  drawCircle(
+    color = Color.White.copy(alpha = fade * 0.88f),
+    radius = cellW * (expand * 0.68f) * ringPulse,
+    center = center,
+    style = Stroke(width = (cellW * 0.042f * fade).coerceAtLeast(1.2f)),
+  )
+
+  // Radial rainbow crystal spikes bursting outward
+  val spikeCount = 8
+  for (i in 0 until spikeCount) {
+    val angle = (i * (2.0 * PI / spikeCount)) + (if (isLiveTip) phase * 1.4 else progress * 0.9)
+    val t = i.toFloat() / spikeCount
+    val col = sampleLaserSpectrum(t)
+    val rInner = cellW * (if (isLiveTip) 0.12f else 0.14f + progress * 0.18f)
+    val rOuter = cellW * (if (isLiveTip) (0.56f + (i % 2) * 0.22f) else (0.48f + progress * 0.70f + (i % 2) * 0.15f))
+    val root = Offset(center.x + (cos(angle) * rInner).toFloat(), center.y + (sin(angle) * rInner).toFloat())
+    val tipPt = Offset(center.x + (cos(angle) * rOuter).toFloat(), center.y + (sin(angle) * rOuter).toFloat())
+    drawFacetedCrystalBlade(
+      root = root,
+      tip = tipPt,
+      halfWidth = cellW * (0.068f * (0.45f + 0.55f * fade)),
+      lightColor = Color.White.copy(alpha = fade),
+      midColor = col.copy(alpha = fade),
+      deepColor = col.copy(alpha = fade * 0.85f),
+    )
+  }
+
+  // Scattering crystal shards on hit ticks
+  if (!isLiveTip) {
+    for (s in 0 until 6) {
+      val sAng = s * (PI / 3.0) + 0.35 + progress * 0.6
+      val dist = cellW * (0.30f + progress * 0.86f)
+      val col = sampleLaserSpectrum(s / 6f)
+      val sc = Offset(center.x + (cos(sAng) * dist).toFloat(), center.y + (sin(sAng) * dist).toFloat())
+      val dir = Offset(cos(sAng).toFloat(), sin(sAng).toFloat())
+      drawFacetedCrystalBlade(
+        root = Offset(sc.x - dir.x * cellW * 0.09f, sc.y - dir.y * cellW * 0.09f),
+        tip = Offset(sc.x + dir.x * cellW * 0.12f, sc.y + dir.y * cellW * 0.12f),
+        halfWidth = cellW * 0.048f * fade,
+        lightColor = Color.White.copy(alpha = fade),
+        midColor = col.copy(alpha = fade),
+        deepColor = col.copy(alpha = fade * 0.8f),
+        isDoubleTip = true,
+      )
+    }
+  }
+
+  // Intense white core starburst
+  val coreR = cellW * (if (isLiveTip) 0.24f * ringPulse else 0.30f * fade)
+  drawCircle(Color.White.copy(alpha = fade * 0.95f), radius = coreR, center = center)
 }

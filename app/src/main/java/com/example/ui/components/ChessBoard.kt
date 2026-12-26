@@ -1120,7 +1120,7 @@ fun ChessBoard(
           )
         }
 
-        // Live Effort Beam prompt pill before dragging
+        // Live Effort Rainbow Laser prompt pill before dragging
         if (pendingTargeting is PendingTargeting.ApotheosisEffortBeam && activeEffortTipNorm == null) {
           Box(
             modifier = Modifier.fillMaxSize().padding(top = 12.dp),
@@ -1128,14 +1128,27 @@ fun ChessBoard(
           ) {
             Surface(
               shape = RoundedCornerShape(10.dp),
-              color = Color(0xEE18080C),
-              modifier = Modifier.border(1.4.dp, Color(0xFFFF1744), RoundedCornerShape(10.dp)),
+              color = Color(0xEE120718),
+              modifier =
+                Modifier.border(
+                  1.5.dp,
+                  Brush.horizontalGradient(
+                    listOf(
+                      Color(0xFFFF1744),
+                      Color(0xFFFFEA00),
+                      Color(0xFF00E676),
+                      Color(0xFF00E5FF),
+                      Color(0xFFD946EF),
+                    )
+                  ),
+                  RoundedCornerShape(10.dp),
+                ),
             ) {
               Text(
-                text = "Hold & drag across the board (2.0s beam)",
+                text = "Hold & drag rainbow laser (2.0s)",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFFDE047),
+                color = Color.White,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
               )
             }
